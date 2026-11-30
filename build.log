@@ -1,0 +1,56 @@
+run 2 sha 58e0b42d4eedfe84a05364a18a82fffabf1d3585
+16:> Task :app:mergeReleaseNativeLibs FAILED
+17-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796041903578.json
+18-
+19-FAILURE: Build failed with an exception.
+20-
+21:* What went wrong:
+22-Execution failed for task ':app:mergeReleaseNativeLibs'.
+23:> Could not resolve all files for configuration ':app:releaseRuntimeClasspath'.
+24:   > Could not find org.jellyfin.media3:media3-ffmpeg-decoder:1.4.1+1.
+25-     Searched in the following locations:
+26-       - https://dl.google.com/dl/android/maven2/org/jellyfin/media3/media3-ffmpeg-decoder/1.4.1+1/media3-ffmpeg-decoder-1.4.1+1.pom
+27-       - https://repo.maven.apache.org/maven2/org/jellyfin/media3/media3-ffmpeg-decoder/1.4.1+1/media3-ffmpeg-decoder-1.4.1+1.pom
+28-     Required by:
+--
+37:BUILD FAILED in 51s
+38-2 actionable tasks: 2 executed
+---- TAIL ----
+
+Welcome to Gradle 8.9!
+
+Here are the highlights of this release:
+ - Enhanced Error and Warning Messages
+ - IDE Integration Improvements
+ - Daemon JVM Information
+
+For more details see https://docs.gradle.org/8.9/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:mergeReleaseJniLibFolders
+> Task :app:mergeReleaseNativeLibs FAILED
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796041903578.json
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:mergeReleaseNativeLibs'.
+> Could not resolve all files for configuration ':app:releaseRuntimeClasspath'.
+   > Could not find org.jellyfin.media3:media3-ffmpeg-decoder:1.4.1+1.
+     Searched in the following locations:
+       - https://dl.google.com/dl/android/maven2/org/jellyfin/media3/media3-ffmpeg-decoder/1.4.1+1/media3-ffmpeg-decoder-1.4.1+1.pom
+       - https://repo.maven.apache.org/maven2/org/jellyfin/media3/media3-ffmpeg-decoder/1.4.1+1/media3-ffmpeg-decoder-1.4.1+1.pom
+     Required by:
+         project :app
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 51s
+2 actionable tasks: 2 executed
