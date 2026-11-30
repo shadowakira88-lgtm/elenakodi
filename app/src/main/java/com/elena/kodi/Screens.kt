@@ -120,6 +120,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             Pair("Video") { act.push(FolderScreen(act)) },
             Pair("Fail") { act.push(FileBrowserScreen(act)) },
             Pair("Terkini") { act.push(recentScreen(act)) },
+            Pair("Addon") { act.push(addonsHome(act)) },
             Pair("Elenaku") { act.push(SettingsScreen(act)) }
         )
         for ((label, run) in items) {

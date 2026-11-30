@@ -277,9 +277,14 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
     private var root: View? = null
     val isOpen: Boolean get() = root != null
 
+    private var cancelCb: (() -> Unit)? = null
+
     fun dismiss() {
         root?.let { host.removeView(it) }
         root = null
+        val cb = cancelCb
+        cancelCb = null
+        cb?.invoke()
     }
 
     private fun open(title: String, body: View) {
@@ -304,7 +309,10 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
 
     private fun maxH(): Int = (ctx.resources.displayMetrics.heightPixels * 0.62f).toInt()
 
-    fun showChoice(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    fun showChoice(
+        title: String, labels: List<String>, selected: Int,
+        onCancel: (() -> Unit)? = null, onPick: (Int) -> Unit
+    ) {
         val list = LinearLayout(ctx)
         list.orientation = LinearLayout.VERTICAL
         val rows = ArrayList<FocusRow>()
@@ -312,6 +320,7 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
             val r = FocusRow(ctx)
             r.addView(tv(ctx, (if (i == selected) "●  " else "     ") + l, 17f))
             r.onActivate = {
+                cancelCb = null
                 dismiss()
                 onPick(i)
             }
@@ -321,6 +330,7 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         val sc = MaxHeightScroll(ctx, maxH())
         sc.addView(list)
         open(title, sc)
+        cancelCb = onCancel
         val target = rows.getOrNull(selected) ?: rows.firstOrNull()
         target?.post { target.requestFocusFromTouch() }
     }

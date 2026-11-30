@@ -27,11 +27,13 @@ class MainActivity : Activity() {
     val ui = Handler(Looper.getMainLooper())
     var captureKey: ((Int) -> Unit)? = null
     var updateChecked = false
+    var statusUpdater: ((String) -> Unit)? = null
     private var swallowUp = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
+        Py.act = this
         goImmersive(this)
         vrc = VrContainer(this)
         vrc.setBackgroundColor(Color.BLACK)
@@ -223,5 +225,93 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    // ---------------------------------------------------------- addon Kodi
+
+    fun promptText(title: String, default: String, cb: (String) -> Unit) {
+        val et = EditText(this)
+        et.setText(default)
+        et.setSingleLine()
+        AlertDialog.Builder(this).setTitle(title).setView(et)
+            .setPositiveButton("OK") { _, _ ->
+                val v = et.text.toString().trim()
+                if (v.isNotEmpty()) cb(v)
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    fun runBusy(title: String, work: () -> Unit, done: () -> Unit = {}) {
+        statusUpdater = overlay.showMessage(title, "Sila tunggu…", null)
+        Thread {
+            var err: String? = null
+            try {
+                work()
+            } catch (e: Exception) {
+                err = e.message ?: e.toString()
+            }
+            ui.post {
+                statusUpdater = null
+                overlay.dismiss()
+                if (err != null) overlay.showMessage("Ralat", err)
+                done()
+            }
+        }.start()
+    }
+
+    private fun showMessages(title: String, json: String) {
+        val a = org.json.JSONObject(json).getJSONArray("messages")
+        val sb = StringBuilder()
+        for (i in 0 until a.length()) sb.append(a.getString(i)).append('\n')
+        overlay.showMessage(title, sb.toString().trim())
+    }
+
+    fun installAddon(id: String, name: String) {
+        var res = ""
+        runBusy("Memasang $name", { res = Py.call("install", id) }) { if (res.isNotEmpty()) showMessages("Pemasangan", res) }
+    }
+
+    fun installZip(url: String) {
+        var res = ""
+        runBusy("Memasang dari zip", { res = Py.call("install_zip_url", url) }) { if (res.isNotEmpty()) showMessages("Pemasangan", res) }
+    }
+
+    fun resolveAndPlay(url: String, title: String) {
+        if (!url.startsWith("plugin://")) {
+            startPlayer(url, title, emptyList(), "")
+            return
+        }
+        var res: org.json.JSONObject? = null
+        runBusy("Menyediakan strim…", { res = org.json.JSONObject(Py.call("run", url)) }) {
+            val r = res
+            if (r != null) playResolved(r, title)
+        }
+    }
+
+    fun playResolved(r: org.json.JSONObject, title: String) {
+        val resolved = if (r.isNull("resolved")) null else r.getString("resolved")
+        val redirect = if (r.isNull("redirect")) null else r.getString("redirect")
+        val err = if (r.isNull("error")) "" else r.getString("error")
+        if (resolved != null) {
+            val subs = ArrayList<String>()
+            val sa = r.getJSONArray("subs")
+            for (i in 0 until sa.length()) subs.add(sa.getString(i))
+            startPlayer(resolved, title, subs, r.optString("headers", ""))
+        } else if (redirect != null) {
+            push(pluginScreen(this, redirect, title.ifEmpty { "Addon" }))
+        } else {
+            overlay.showMessage("Tidak dapat main", if (err.isNotEmpty()) err else "Addon tidak memberi pautan video.")
+        }
+    }
+
+    fun startPlayer(url: String, title: String, subs: List<String>, headers: String) {
+        val full = if (headers.isNotEmpty() && !url.contains("|")) "$url|$headers" else url
+        val i = Intent(this, PlayerActivity::class.java)
+        i.putStringArrayListExtra("paths", arrayListOf(full))
+        i.putExtra("index", 0)
+        i.putExtra("title", title)
+        i.putStringArrayListExtra("subs", ArrayList(subs))
+        startActivity(i)
     }
 }

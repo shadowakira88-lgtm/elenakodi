@@ -1,9 +1,17 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
 }
 
 val buildNum = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
+
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        buildPython("python3")
+    }
+}
 
 android {
     namespace = "com.elena.kodi"

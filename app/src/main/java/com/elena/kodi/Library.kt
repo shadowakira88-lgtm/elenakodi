@@ -105,11 +105,35 @@ object Thumbs {
     fun peek(path: String): Bitmap? = cache.get(path)
 
     fun load(path: String, wanted: () -> Boolean, cb: (Bitmap?) -> Unit) {
-        if (path.startsWith("http") || path.startsWith("content:")) return
+        val isImg = path.startsWith("img:")
+        if (!isImg && (path.startsWith("http") || path.startsWith("content:"))) return
         exec.execute {
             if (!wanted()) return@execute
             var bmp: Bitmap? = cache.get(path)
-            if (bmp == null) {
+            if (bmp == null && isImg) {
+                try {
+                    val src = path.substring(4)
+                    val raw: Bitmap? = if (src.startsWith("file:")) {
+                        android.graphics.BitmapFactory.decodeFile(src.substring(5))
+                    } else {
+                        val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
+                        c.connectTimeout = 10000
+                        c.readTimeout = 15000
+                        c.setRequestProperty("User-Agent", "Kodi/21.0 ElenaKodi")
+                        c.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+                    }
+                    if (raw != null) {
+                        val w = 400
+                        val h = (raw.height * w / raw.width.toFloat()).toInt().coerceAtLeast(1)
+                        val s = Bitmap.createScaledBitmap(raw, w, h, true)
+                        if (s !== raw) raw.recycle()
+                        cache.put(path, s)
+                        bmp = s
+                    }
+                } catch (e: Exception) {
+                    // no image
+                }
+            } else if (bmp == null) {
                 val r = MediaMetadataRetriever()
                 try {
                     r.setDataSource(path)

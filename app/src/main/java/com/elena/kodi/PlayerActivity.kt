@@ -110,7 +110,27 @@ class PlayerActivity : Activity(), Player.Listener {
         return Pair(listOf(p), 0)
     }
 
-    private fun toUri(p: String): Uri = if (p.startsWith("/")) Uri.fromFile(File(p)) else Uri.parse(p)
+    private fun cleanUrl(p: String): String = p.substringBefore('|')
+
+    private fun toUri(p: String): Uri {
+        val c = cleanUrl(p)
+        return if (c.startsWith("/")) Uri.fromFile(File(c)) else Uri.parse(c)
+    }
+
+    private fun headerMap(p: String): Map<String, String> {
+        val out = HashMap<String, String>()
+        if (!p.contains('|')) return out
+        for (kv in p.substringAfter('|').split('&')) {
+            val k = kv.substringBefore('=', "").trim()
+            if (k.isEmpty()) continue
+            out[k] = try {
+                java.net.URLDecoder.decode(kv.substringAfter('=', ""), "UTF-8")
+            } catch (e: Exception) {
+                kv.substringAfter('=', "")
+            }
+        }
+        return out
+    }
 
     // ------------------------------------------------------------ UI
 
@@ -301,7 +321,14 @@ class PlayerActivity : Activity(), Player.Listener {
         val rf = DefaultRenderersFactory(this)
             .setExtensionRendererMode(Prefs.ffmpeg.coerceIn(0, 2))
             .setEnableDecoderFallback(true)
-        val p = ExoPlayer.Builder(this, rf).build()
+        val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setUserAgent("Kodi/21.0 (Linux; Android) ElenaKodi")
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(headerMap(paths[startIndex]))
+        val msf = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+            androidx.media3.datasource.DefaultDataSource.Factory(this, http)
+        )
+        val p = ExoPlayer.Builder(this, rf).setMediaSourceFactory(msf).build()
         p.setAudioAttributes(AudioAttributes.DEFAULT, true)
         p.setHandleAudioBecomingNoisy(true)
         p.addListener(this)
@@ -323,6 +350,7 @@ class PlayerActivity : Activity(), Player.Listener {
         var startPos = 0L
         val first = paths[startIndex]
         val h = History.get(first)
+        val extraSubs = intent.getStringArrayListExtra("subs") ?: arrayListOf()
         if (Prefs.resume && h != null && h.pos > 10_000 && (h.dur <= 0 || h.pos < h.dur - 20_000)) {
             startPos = h.pos
             toast("Sambung dari ${fmtTime(h.pos)}")
@@ -333,6 +361,26 @@ class PlayerActivity : Activity(), Player.Listener {
         p.prepare()
         p.playWhenReady = true
         ui.post(tick)
+        for (u in extraSubs) loadRemoteSub(u)
+    }
+
+    private fun loadRemoteSub(u: String) {
+        Thread {
+            try {
+                val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 15000
+                c.readTimeout = 20000
+                c.setRequestProperty("User-Agent", "Kodi/21.0 ElenaKodi")
+                val bytes = c.inputStream.use { it.readBytes() }
+                val name = u.substringBefore('?').substringAfterLast('/').ifEmpty { "sarikata.srt" }
+                ui.post {
+                    extSubs = extSubs + SubSource(name, name.lowercase(), null, bytes)
+                    if (subMode == 0 && Prefs.subAuto) selectExternal(extSubs.size - 1)
+                }
+            } catch (e: Exception) {
+                // abaikan
+            }
+        }.start()
     }
 
     private fun curPath(): String? = paths.getOrNull(player?.currentMediaItemIndex ?: 0)
@@ -347,9 +395,11 @@ class PlayerActivity : Activity(), Player.Listener {
         delayMs = 0L
         subLabel = "Mati"
         lastSubKey = -1
-        extSubs = if (Prefs.subExt) Library.findSubs(path) else emptyList()
+        extSubs = if (Prefs.subExt) Library.findSubs(cleanUrl(path)) else emptyList()
         if (::subTv.isInitialized) setSubText(null)
-        if (::titleTv.isInitialized) titleTv.text = titleOf(path)
+        if (::titleTv.isInitialized) {
+            titleTv.text = intent.getStringExtra("title")?.takeIf { it.isNotEmpty() } ?: titleOf(cleanUrl(path))
+        }
         val p = player
         if (p != null) {
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
