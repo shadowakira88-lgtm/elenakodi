@@ -7,7 +7,7 @@ val buildNum = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
 
 android {
     namespace = "com.elena.kodi"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.elena.kodi"
@@ -54,8 +54,10 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
-    implementation("androidx.media3:media3-common:1.4.1")
+    implementation("androidx.media3:media3-exoplayer:1.9.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.9.0")
+    implementation("androidx.media3:media3-exoplayer-dash:1.9.0")
+    implementation("androidx.media3:media3-common:1.9.0")
+    // FFmpeg audio decoder (AC3 / E-AC3 / DTS / TrueHD ...)
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
 }
