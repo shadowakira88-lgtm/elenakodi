@@ -54,6 +54,13 @@ fun roundClip(v: View, r: Int) {
     v.clipToOutline = true
 }
 
+fun logoView(act: MainActivity, sizeDp: Int): ImageView {
+    val iv = ImageView(act)
+    iv.setImageResource(R.drawable.elena_logo)
+    iv.layoutParams = LinearLayout.LayoutParams(act.dp(sizeDp), act.dp(sizeDp)).also { it.gravity = Gravity.CENTER_HORIZONTAL }
+    return iv
+}
+
 // ------------------------------------------------------------------ ikon (garisan putih)
 
 class IconView(c: Context, kind: String) : View(c) {
@@ -177,20 +184,18 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         root.setBackgroundColor(Color.BLACK)
         val col = LinearLayout(act)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(act.dp(30), act.dp(10), act.dp(30), act.dp(8))
+        col.setPadding(act.dp(20), act.dp(8), act.dp(20), act.dp(8))
 
+        // separuh atas: logo di tengah; bar menu tepat di tengah skrin
+        val top = FrameLayout(act)
         val logo = ImageView(act)
         logo.setImageResource(R.drawable.elena_logo)
-        col.addView(logo, LinearLayout.LayoutParams(act.dp(110), act.dp(110)).also {
-            it.gravity = Gravity.CENTER_HORIZONTAL
-            it.topMargin = act.dp(8)
-        })
-
+        top.addView(logo, FrameLayout.LayoutParams(act.dp(110), act.dp(110), Gravity.CENTER))
         bannerBox.orientation = LinearLayout.VERTICAL
         bannerBox.gravity = Gravity.CENTER_HORIZONTAL
-        col.addView(bannerBox, LinearLayout.LayoutParams(MATCH, WRAP))
+        top.addView(bannerBox, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        col.addView(top, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
-        // bar menu dengan garisan nipis atas & bawah
         val bar = LinearLayout(act)
         bar.orientation = LinearLayout.VERTICAL
         val l1 = View(act)
@@ -198,23 +203,25 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val l2 = View(act)
         l2.setBackgroundColor(Col.LINE)
         menuRow.orientation = LinearLayout.HORIZONTAL
-        menuRow.gravity = Gravity.CENTER_HORIZONTAL
+        menuRow.gravity = Gravity.CENTER
         menuRow.setPadding(0, act.dp(6), 0, act.dp(6))
         menuRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
         bar.addView(l1, LinearLayout.LayoutParams(MATCH, 1))
         bar.addView(menuRow, LinearLayout.LayoutParams(MATCH, WRAP))
         bar.addView(l2, LinearLayout.LayoutParams(MATCH, 1))
         col.addView(bar, LinearLayout.LayoutParams(MATCH, WRAP).also {
-            it.topMargin = act.dp(14)
-            it.marginStart = act.dp(40)
-            it.marginEnd = act.dp(40)
+            it.marginStart = act.dp(20)
+            it.marginEnd = act.dp(20)
         })
 
+        // separuh bawah: submenu bermula dari atas
+        val bottom = FrameLayout(act)
         subBox.orientation = LinearLayout.VERTICAL
         subBox.gravity = Gravity.CENTER_HORIZONTAL
         subScroll.isVerticalScrollBarEnabled = false
         subScroll.addView(subBox, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        col.addView(subScroll, LinearLayout.LayoutParams(MATCH, 0, 1f).also { it.topMargin = act.dp(8) })
+        bottom.addView(subScroll, FrameLayout.LayoutParams(MATCH, MATCH))
+        col.addView(bottom, LinearLayout.LayoutParams(MATCH, 0, 1f).also { it.topMargin = act.dp(8) })
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
@@ -231,9 +238,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         labels.forEachIndexed { i, label ->
             val r = FocusRow(act)
             r.id = View.generateViewId()
-            r.setPadding(act.dp(16), act.dp(7), act.dp(16), act.dp(7))
+            r.setPadding(act.dp(6), act.dp(7), act.dp(6), act.dp(7))
+            r.gravity = Gravity.CENTER
             val t = tv(act, label, menuSp(), Col.TEXT, false)
             t.maxLines = 1
+            t.gravity = Gravity.CENTER
             r.addView(t)
             r.onFocus = { has -> if (has) showSub(i) }
             r.onActivate = {
@@ -242,9 +251,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             }
             menuViews.add(r)
             menuTexts.add(t)
-            menuRow.addView(r, LinearLayout.LayoutParams(WRAP, WRAP).also {
-                it.marginStart = act.dp(14)
-                it.marginEnd = act.dp(14)
+            menuRow.addView(r, LinearLayout.LayoutParams(0, WRAP, 1f).also {
+                it.marginStart = act.dp(3)
+                it.marginEnd = act.dp(3)
             })
         }
     }
@@ -287,6 +296,15 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         act.applyPrefs()
         showSub(cur)
         subRows().getOrNull(if (on) 0 else 1)?.requestFocus()
+        if (on && !Prefs.vrSetupDone) {
+            // first time VR is turned on: open the VR view setup
+            Prefs.vrSetupDone = true
+            act.push(vrPanel(act))
+            act.overlay.showMessage(
+                "VR view setup",
+                "First time in VR mode. Adjust Eye distance, Vertical shift and UI size until the picture is comfortable for your eyes. You can return here any time: Woriiku → System Settings → VR settings."
+            )
+        }
     }
 
     private fun showSub(i: Int) {
@@ -455,7 +473,8 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         root.setBackgroundColor(Color.BLACK)
         val col = LinearLayout(act)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(act.dp(110), act.dp(18), act.dp(110), act.dp(10))
+        col.setPadding(act.dp(110), act.dp(10), act.dp(110), act.dp(10))
+        col.addView(logoView(act, 56))
         val tt = tv(act, title, 26f, Col.ACCENT, false)
         tt.gravity = Gravity.CENTER_HORIZONTAL
         col.addView(tt, LinearLayout.LayoutParams(MATCH, WRAP))
@@ -695,7 +714,8 @@ class PanelScreen(
         root.setBackgroundColor(Color.BLACK)
         val col = LinearLayout(act)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(act.dp(50), act.dp(16), act.dp(50), act.dp(10))
+        col.setPadding(act.dp(50), act.dp(10), act.dp(50), act.dp(10))
+        col.addView(logoView(act, 56))
         val tt = tv(act, heading, 26f, Col.ACCENT, false)
         tt.gravity = Gravity.CENTER_HORIZONTAL
         col.addView(tt, LinearLayout.LayoutParams(MATCH, WRAP))
@@ -712,7 +732,7 @@ class PanelScreen(
         box.addView(icon, FrameLayout.LayoutParams(MATCH, MATCH).also {
             it.setMargins(act.dp(34), act.dp(34), act.dp(34), act.dp(34))
         })
-        left.addView(box, LinearLayout.LayoutParams(act.dp(150), act.dp(150)).also { it.topMargin = act.dp(30) })
+        left.addView(box, LinearLayout.LayoutParams(act.dp(130), act.dp(130)).also { it.topMargin = act.dp(14) })
         descTv.gravity = Gravity.CENTER_HORIZONTAL
         descTv.setPadding(act.dp(10), act.dp(14), act.dp(10), 0)
         left.addView(descTv, LinearLayout.LayoutParams(act.dp(300), WRAP))

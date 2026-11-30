@@ -2,6 +2,8 @@ package com.elena.kodi
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Matrix
+import android.view.MotionEvent
 import android.widget.FrameLayout
 
 /**
@@ -28,6 +30,24 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
         this.vOff = vOff
         if (relayout) requestLayout()
         invalidate()
+    }
+
+    private var touchEye = 0
+
+    /** In VR mode the UI is drawn twice; map a touch on either eye back to UI coordinates. */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!vr) return super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) touchEye = if (ev.x < width / 2f) 0 else 1
+        val hw = width / 2f
+        val shift = if (touchEye == 0) sep else -sep
+        val e = MotionEvent.obtain(ev)
+        val m = Matrix()
+        m.postTranslate(-(touchEye * hw + shift), -vOff.toFloat())
+        m.postScale(1f / scale, 1f / scale)
+        e.transform(m)
+        val r = super.dispatchTouchEvent(e)
+        e.recycle()
+        return r
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

@@ -59,6 +59,7 @@ object Prefs {
     // --- System ---
     var autoUpdate by BoolPref("autoUpdate", true)
     var menuSize by IntPref("menuSize", 1)
+    var vrSetupDone by BoolPref("vrSetupDone", false)
     var thumbs by BoolPref("thumbs", true)
 }
 

@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     var updateChecked = false
     var statusUpdater: ((String) -> Unit)? = null
     private var swallowUp = 0
+    private lateinit var backBtn: android.widget.TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +43,16 @@ class MainActivity : Activity() {
         frame.addView(host, FrameLayout.LayoutParams(MATCH, MATCH))
         vrc.addView(frame, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(vrc)
+        backBtn = tv(this, "‹  Back", 18f, Col.TEXT, false)
+        backBtn.setPadding(dp(16), dp(8), dp(16), dp(8))
+        backBtn.background = rounded(Color.parseColor("#E6000000"), dp(6).toFloat(), Col.BORDER, dp(2))
+        backBtn.isClickable = true
+        backBtn.isFocusable = false
+        backBtn.visibility = View.GONE
+        backBtn.setOnClickListener { onBackPressed() }
+        frame.addView(backBtn, FrameLayout.LayoutParams(WRAP, WRAP, android.view.Gravity.TOP or android.view.Gravity.START).also {
+            it.setMargins(dp(14), dp(10), 0, 0)
+        })
         overlay = Overlay(this, frame)
         applyPrefs()
         push(HomeScreen(this))
@@ -61,6 +72,7 @@ class MainActivity : Activity() {
         }
         stack.add(s)
         host.addView(s.view, FrameLayout.LayoutParams(MATCH, MATCH))
+        backBtn.visibility = if (stack.size > 1) View.VISIBLE else View.GONE
         s.onShow()
         focusOn(s.focusTarget())
     }
@@ -74,6 +86,7 @@ class MainActivity : Activity() {
         top.onHide()
         host.removeView(top.view)
         val prev = stack.last()
+        backBtn.visibility = if (stack.size > 1) View.VISIBLE else View.GONE
         host.addView(prev.view, FrameLayout.LayoutParams(MATCH, MATCH))
         prev.onShow()
         val sv = prev.saved

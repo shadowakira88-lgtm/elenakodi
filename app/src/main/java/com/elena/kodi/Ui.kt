@@ -203,7 +203,8 @@ class SettingItem(
     val title: String,
     val value: () -> String,
     val change: (Int) -> Unit,
-    val focusable: Boolean = true
+    val focusable: Boolean = true,
+    val adjustable: Boolean = true
 )
 
 fun toggleItem(title: String, get: () -> Boolean, set: (Boolean) -> Unit) =
@@ -226,9 +227,18 @@ fun numberItem(
 })
 
 fun actionItem(title: String, value: () -> String = { "" }, run: () -> Unit) =
-    SettingItem(title, value, { d -> if (d == 0) run() })
+    SettingItem(title, value, { d -> if (d == 0) run() }, true, false)
 
 fun infoItem(title: String, value: String) = SettingItem(title, { value }, {}, focusable = false)
+
+fun arrowBtn(c: Context, label: String, run: () -> Unit): TextView {
+    val b = tv(c, label, 24f, Col.DIM, true)
+    b.gravity = Gravity.CENTER
+    b.isClickable = true
+    b.isFocusable = false
+    b.setOnClickListener { run() }
+    return b
+}
 
 class SettingRow(c: Context, val item: SettingItem) : FocusRow(c) {
     private val valueTv = tv(c, "", 17f, Col.TEXT, false)
@@ -243,7 +253,21 @@ class SettingRow(c: Context, val item: SettingItem) : FocusRow(c) {
         valueTv.gravity = Gravity.END
         valueTv.maxLines = 1
         valueTv.ellipsize = TextUtils.TruncateAt.END
-        addView(valueTv, LayoutParams(WRAP, WRAP))
+        if (item.focusable && item.adjustable) {
+            val minus = arrowBtn(c, "‹") {
+                item.change(-1)
+                onChanged?.invoke()
+            }
+            val plus = arrowBtn(c, "›") {
+                item.change(1)
+                onChanged?.invoke()
+            }
+            addView(minus, LayoutParams(c.dp(36), c.dp(32)))
+            addView(valueTv, LayoutParams(WRAP, WRAP))
+            addView(plus, LayoutParams(c.dp(36), c.dp(32)))
+        } else {
+            addView(valueTv, LayoutParams(WRAP, WRAP))
+        }
         isFocusable = item.focusable
         isClickable = item.focusable
         onActivate = {
