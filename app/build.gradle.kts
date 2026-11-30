@@ -58,6 +58,4 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
-    // FFmpeg audio decoder (AC3 / E-AC3 / DTS / TrueHD ...)
-    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.4.1+1")
 }

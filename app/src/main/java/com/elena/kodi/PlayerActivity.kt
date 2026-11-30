@@ -742,7 +742,6 @@ class PlayerActivity : Activity(), Player.Listener {
         if (a != null) {
             sb.append("Audio: ${codecName(a.sampleMimeType)} ${a.channelCount}ch ${a.sampleRate}Hz\n")
         }
-        sb.append("Decoder audio FFmpeg: ${Cfg.ffmpeg[Prefs.ffmpeg.coerceIn(0, 2)]}")
         overlay.showMessage("Maklumat video", sb.toString())
     }
 

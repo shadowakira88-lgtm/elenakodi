@@ -542,8 +542,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             toggleItem("Sambung dari kedudukan terakhir", { Prefs.resume }, { Prefs.resume = it }),
             numberItem("Lompatan kecil", 5, 60, 5, " saat", { Prefs.seekSmall }, { Prefs.seekSmall = it }),
             numberItem("Lompatan besar", 30, 300, 10, " saat", { Prefs.seekBig }, { Prefs.seekBig = it }),
-            choiceItem("Kelajuan asal", Cfg.speedLabels, { Prefs.speed }, { Prefs.speed = it }),
-            choiceItem("Decoder audio FFmpeg (AC3/DTS/TrueHD)", Cfg.ffmpeg, { Prefs.ffmpeg }, { Prefs.ffmpeg = it })
+            choiceItem("Kelajuan asal", Cfg.speedLabels, { Prefs.speed }, { Prefs.speed = it })
         )
         2 -> Act.values().map { a ->
             actionItem(a.label, { Keymap.nameOf(a) }) { beginCapture(a) }
