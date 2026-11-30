@@ -14,10 +14,16 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
     private var sep = 0
     private var vOff = 0
 
+    init {
+        clipChildren = false
+        clipToPadding = false
+    }
+
     fun configure(vr: Boolean, scale: Float, sep: Int, vOff: Int) {
         val relayout = this.vr != vr
         this.vr = vr
         this.scale = scale.coerceIn(0.3f, 1.2f)
+        if (vr) requestLayout()
         this.sep = sep
         this.vOff = vOff
         if (relayout) requestLayout()
@@ -32,8 +38,9 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
         setMeasuredDimension(w, h)
-        val cw = MeasureSpec.makeMeasureSpec(w / 2, MeasureSpec.EXACTLY)
-        val ch = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
+        // Lay out on a larger "virtual" canvas, then shrink it to fill one eye exactly.
+        val cw = MeasureSpec.makeMeasureSpec((w / 2f / scale).toInt(), MeasureSpec.EXACTLY)
+        val ch = MeasureSpec.makeMeasureSpec((h / scale).toInt(), MeasureSpec.EXACTLY)
         for (i in 0 until childCount) getChildAt(i).measure(cw, ch)
     }
 
@@ -43,14 +50,12 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
             return
         }
         val hw = width / 2f
-        val cx = hw / 2f
-        val cy = height / 2f
         for (eye in 0..1) {
             canvas.save()
             canvas.clipRect(eye * hw, 0f, (eye + 1) * hw, height.toFloat())
             val shift = if (eye == 0) sep else -sep
             canvas.translate(eye * hw + shift, vOff.toFloat())
-            canvas.scale(scale, scale, cx, cy)
+            canvas.scale(scale, scale)
             super.dispatchDraw(canvas)
             canvas.restore()
         }

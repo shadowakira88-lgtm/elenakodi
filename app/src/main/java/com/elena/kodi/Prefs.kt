@@ -36,7 +36,7 @@ object Prefs {
     var vrZoom by IntPref("vrZoom", 100)
     var vrSep by IntPref("vrSep", 0)
     var vrV by IntPref("vrV", 0)
-    var vrUi by IntPref("vrUi", 100)
+    var vrUi by IntPref("vrUi", 65)
     var aspect by IntPref("aspect", 0)
 
     // --- Subtitle / video ---

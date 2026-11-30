@@ -110,9 +110,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         col.setPadding(act.dp(30), act.dp(10), act.dp(30), act.dp(8))
 
         val logo = ImageView(act)
-        logo.setImageResource(R.mipmap.ic_launcher)
+        logo.setImageResource(R.drawable.elena_logo)
         roundClip(logo, act.dp(24))
-        col.addView(logo, LinearLayout.LayoutParams(act.dp(96), act.dp(96)).also {
+        col.addView(logo, LinearLayout.LayoutParams(act.dp(84), act.dp(84)).also {
             it.gravity = Gravity.CENTER_HORIZONTAL
             it.topMargin = act.dp(14)
         })
@@ -122,13 +122,15 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         col.addView(bannerBox, LinearLayout.LayoutParams(MATCH, WRAP))
 
         menuRow.orientation = LinearLayout.HORIZONTAL
+        menuRow.gravity = Gravity.CENTER_HORIZONTAL
         menuRow.setPadding(0, act.dp(14), 0, act.dp(8))
+        menuRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
         col.addView(menuRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
         subBox.orientation = LinearLayout.VERTICAL
         subBox.gravity = Gravity.CENTER_HORIZONTAL
         subScroll.isVerticalScrollBarEnabled = false
-        subScroll.addView(subBox, FrameLayout.LayoutParams(MATCH, WRAP))
+        subScroll.addView(subBox, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         col.addView(subScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
@@ -147,11 +149,10 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         items.forEachIndexed { i, m ->
             val r = FocusRow(act)
             r.id = View.generateViewId()
-            r.setPadding(act.dp(8), act.dp(8), act.dp(8), act.dp(8))
-            val t = tv(act, m.label, 24f, Col.TEXT, false)
+            r.setPadding(act.dp(14), act.dp(6), act.dp(14), act.dp(6))
+            val t = tv(act, m.label, 22f, Col.TEXT, false)
             t.gravity = Gravity.CENTER
             t.maxLines = 1
-            t.ellipsize = TextUtils.TruncateAt.END
             r.addView(t)
             r.setOnFocusChangeListener { _, has -> if (has) showSub(i) }
             r.onActivate = {
@@ -163,9 +164,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
                 }
             }
             menuViews.add(r)
-            menuRow.addView(r, LinearLayout.LayoutParams(0, WRAP, 1f).also {
-                it.marginStart = act.dp(3)
-                it.marginEnd = act.dp(3)
+            menuRow.addView(r, LinearLayout.LayoutParams(WRAP, WRAP).also {
+                it.marginStart = act.dp(8)
+                it.marginEnd = act.dp(8)
             })
         }
         if (curMenu !in items.indices) curMenu = 0
@@ -176,9 +177,10 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private fun sub(label: String, run: () -> Unit) {
         val r = FocusRow(act)
         r.id = View.generateViewId()
-        r.setPadding(act.dp(40), act.dp(7), act.dp(40), act.dp(7))
-        val t = tv(act, label, 20f, Col.DIM)
+        r.setPadding(act.dp(18), act.dp(5), act.dp(18), act.dp(5))
+        val t = tv(act, label, 18f, Col.DIM)
         t.maxLines = 1
+        t.maxWidth = act.dp(380)
         t.ellipsize = TextUtils.TruncateAt.END
         t.gravity = Gravity.CENTER
         r.addView(t)
@@ -230,7 +232,14 @@ class HomeScreen(act: MainActivity) : Screen(act) {
                 }
             }
             "settings" -> {
-                SETTINGS_CATS.forEachIndexed { k, n -> sub(n) { act.push(SettingsScreen(act, k)) } }
+                sub(if (Prefs.vr) "VR Mode ON" else "VR Mode OFF") {
+                    Prefs.vr = !Prefs.vr
+                    act.applyPrefs()
+                    showSub(curMenu)
+                    subRows().firstOrNull()?.requestFocus()
+                }
+                sub("VR Adjust (eyes, zoom, UI size)") { act.push(SettingsScreen(act, 0)) }
+                SETTINGS_CATS.drop(1).forEachIndexed { k, n -> sub(n) { act.push(SettingsScreen(act, k + 1)) } }
             }
             else -> {
                 if (m.entries.isEmpty()) sub("(empty — add entries in Elenaku → Menus)") {}
@@ -242,6 +251,19 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         for (r in rows) r.nextFocusUpId = me.id
         rows.firstOrNull()?.let { me.nextFocusDownId = it.id }
         subScroll.scrollTo(0, 0)
+        subBox.post { place() }
+    }
+
+    /** Put the submenu directly under the selected menu item (like Kodi / Elena Manga). */
+    private fun place() {
+        val me = menuViews.getOrNull(curMenu) ?: return
+        val w = menuRow.width.toFloat()
+        if (w <= 0f || me.width <= 0) return
+        val center = me.left + me.width / 2f
+        var shift = center - w / 2f
+        val room = (w - subBox.width) / 2f
+        shift = if (room > 0f) shift.coerceIn(-room, room) else 0f
+        subBox.translationX = shift
     }
 
     private fun banner(text: String, run: () -> Unit): FocusRow {
@@ -616,7 +638,7 @@ class SettingsScreen(act: MainActivity, private val startCat: Int = 0) : Screen(
             numberItem("VR video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
             numberItem("Eye distance (manual adjust)", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
             numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
-            numberItem("Menu/UI size in VR", 50, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
+            numberItem("Menu/UI size in VR", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
             choiceItem("Video aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it })
         )
         1 -> listOf(

@@ -770,7 +770,7 @@ class PlayerActivity : Activity(), Player.Listener {
                 numberItem("VR video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
                 numberItem("Eye distance", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
                 numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
-                numberItem("VR UI size", 50, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
+                numberItem("VR UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
                 actionItem("Subtitles…") { overlay.dismiss(); showSubMenu() },
                 actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },
                 actionItem("Video info…") { overlay.dismiss(); showInfo() }
