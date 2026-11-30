@@ -58,6 +58,8 @@ object Prefs {
 
     // --- System ---
     var autoUpdate by BoolPref("autoUpdate", true)
+    var menuSize by IntPref("menuSize", 1)
+    var thumbs by BoolPref("thumbs", true)
 }
 
 object Cfg {

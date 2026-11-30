@@ -29,8 +29,10 @@ object Col {
     val BG_BOTTOM = Color.parseColor("#000000")
     val ACCENT = Color.parseColor("#6FA8DC")
     val ACCENT_DARK = Color.parseColor("#4A7FB0")
-    val TEXT = Color.parseColor("#E8EEF4")
-    val DIM = Color.parseColor("#8FA3B5")
+    val TEXT = Color.parseColor("#E6E6E6")
+    val DIM = Color.parseColor("#A8A8A8")
+    val BORDER = Color.parseColor("#A0A0A0")
+    val LINE = Color.parseColor("#2A2A2A")
     val CARD = Color.parseColor("#F20B0F16")
     val SCRIM = Color.parseColor("#D9000000")
 }
@@ -63,9 +65,9 @@ fun bgGradient(): GradientDrawable =
 fun focusBg(c: Context): Drawable {
     fun hl(): Drawable {
         val g = GradientDrawable()
-        g.setColor(Color.parseColor("#FF121822"))
-        g.cornerRadius = c.dp(12).toFloat()
-        g.setStroke(c.dp(2), Col.ACCENT)
+        g.setColor(Color.BLACK)
+        g.cornerRadius = c.dp(4).toFloat()
+        g.setStroke(c.dp(2), Col.BORDER)
         return g
     }
     val s = StateListDrawable()
@@ -106,9 +108,11 @@ open class FocusRow(c: Context) : LinearLayout(c) {
     }
 
     var focusScale = 1f
+    var onFocus: ((Boolean) -> Unit)? = null
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        onFocus?.invoke(gainFocus)
         if (focusScale != 1f) {
             val t = if (gainFocus) focusScale else 1f
             animate().scaleX(t).scaleY(t).setDuration(140).start()
@@ -227,12 +231,14 @@ fun actionItem(title: String, value: () -> String = { "" }, run: () -> Unit) =
 fun infoItem(title: String, value: String) = SettingItem(title, { value }, {}, focusable = false)
 
 class SettingRow(c: Context, val item: SettingItem) : FocusRow(c) {
-    private val valueTv = tv(c, "", 17f, Col.ACCENT, true)
+    private val valueTv = tv(c, "", 17f, Col.TEXT, false)
     var onChanged: (() -> Unit)? = null
 
     init {
         gravity = Gravity.CENTER_VERTICAL
-        val t = tv(c, item.title, 17f)
+        setPadding(c.dp(22), c.dp(9), c.dp(22), c.dp(9))
+        val t = tv(c, item.title, 18f)
+        onFocus = { has -> t.setTextColor(if (has) Col.ACCENT else Col.TEXT) }
         addView(t, LayoutParams(0, WRAP, 1f))
         valueTv.gravity = Gravity.END
         valueTv.maxLines = 1
@@ -308,10 +314,10 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         bg.setOnClickListener { dismiss() }
         val card = LinearLayout(ctx)
         card.orientation = LinearLayout.VERTICAL
-        card.background = rounded(Col.CARD, ctx.dp(16).toFloat(), Col.ACCENT, ctx.dp(2))
+        card.background = rounded(Col.CARD, ctx.dp(6).toFloat(), Col.BORDER, ctx.dp(2))
         card.setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(14))
         card.isClickable = true
-        val t = tv(ctx, title, 20f, Col.TEXT, true)
+        val t = tv(ctx, title, 20f, Col.ACCENT, true)
         t.gravity = Gravity.CENTER_HORIZONTAL
         t.setPadding(0, 0, 0, ctx.dp(10))
         card.addView(t)
@@ -332,7 +338,9 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         val rows = ArrayList<FocusRow>()
         labels.forEachIndexed { i, l ->
             val r = FocusRow(ctx)
-            r.addView(tv(ctx, (if (i == selected) "●  " else "") + l, 18f, if (i == selected) Col.ACCENT else Col.TEXT))
+            val lt = tv(ctx, (if (i == selected) "• " else "") + l, 18f, if (i == selected) Col.ACCENT else Col.TEXT)
+            r.addView(lt)
+            r.onFocus = { has -> lt.setTextColor(if (has || i == selected) Col.ACCENT else Col.TEXT) }
             r.onActivate = {
                 cancelCb = null
                 dismiss()
