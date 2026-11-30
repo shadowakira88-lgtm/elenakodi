@@ -203,7 +203,7 @@ class SettingItem(
 )
 
 fun toggleItem(title: String, get: () -> Boolean, set: (Boolean) -> Unit) =
-    SettingItem(title, { if (get()) "Hidup" else "Mati" }, { set(!get()) })
+    SettingItem(title, { if (get()) "On" else "Off" }, { set(!get()) })
 
 fun choiceItem(title: String, options: List<String>, get: () -> Int, set: (Int) -> Unit) =
     SettingItem(title, { options.getOrElse(get()) { "?" } }, { d ->

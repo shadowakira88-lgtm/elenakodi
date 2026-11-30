@@ -181,13 +181,13 @@ class MainActivity : Activity() {
         et.setSingleLine()
         et.hint = "https://…"
         AlertDialog.Builder(this)
-            .setTitle("Buka URL")
+            .setTitle("Open URL")
             .setView(et)
-            .setPositiveButton("Main") { _, _ ->
+            .setPositiveButton("Play") { _, _ ->
                 val u = et.text.toString().trim()
                 if (u.isNotEmpty()) playPaths(listOf(u), 0)
             }
-            .setNegativeButton("Batal", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -199,7 +199,7 @@ class MainActivity : Activity() {
                 if (info != null) {
                     offerUpdate(info)
                 } else if (interactive) {
-                    overlay.showMessage("Kemas kini", err ?: "Anda sudah guna versi terkini (v${BuildConfig.VERSION_NAME}).")
+                    overlay.showMessage("Update", err ?: "You are on the latest version (v${BuildConfig.VERSION_NAME}).")
                 }
                 done?.invoke()
             }
@@ -207,21 +207,21 @@ class MainActivity : Activity() {
     }
 
     fun offerUpdate(info: Updater.Info) {
-        overlay.showChoice("Kemas kini ${info.tag} tersedia", listOf("Muat turun & pasang", "Kemudian"), 0) { i ->
+        overlay.showChoice("Update ${info.tag} available", listOf("Download & install", "Later"), 0) { i ->
             if (i == 0) downloadAndInstall(info)
         }
     }
 
     private fun downloadAndInstall(info: Updater.Info) {
-        val upd = overlay.showMessage("Memuat turun ${info.tag}", "0%", null)
-        Updater.download(this, info, { pct -> ui.post { upd("Memuat turun… $pct%") } }) { file, err ->
+        val upd = overlay.showMessage("Downloading ${info.tag}", "0%", null)
+        Updater.download(this, info, { pct -> ui.post { upd("Downloading… $pct%") } }) { file, err ->
             ui.post {
                 overlay.dismiss()
                 if (file == null) {
-                    overlay.showMessage("Gagal", err ?: "Muat turun gagal")
+                    overlay.showMessage("Failed", err ?: "Download failed")
                 } else {
                     val msg = Updater.install(this, file)
-                    if (msg != null) overlay.showMessage("Perlu kebenaran", msg)
+                    if (msg != null) overlay.showMessage("Permission needed", msg)
                 }
             }
         }
@@ -238,12 +238,12 @@ class MainActivity : Activity() {
                 val v = et.text.toString().trim()
                 if (v.isNotEmpty()) cb(v)
             }
-            .setNegativeButton("Batal", null)
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
     fun runBusy(title: String, work: () -> Unit, done: () -> Unit = {}) {
-        statusUpdater = overlay.showMessage(title, "Sila tunggu…", null)
+        statusUpdater = overlay.showMessage(title, "Please wait…", null)
         Thread {
             var err: String? = null
             try {
@@ -254,7 +254,7 @@ class MainActivity : Activity() {
             ui.post {
                 statusUpdater = null
                 overlay.dismiss()
-                if (err != null) overlay.showMessage("Ralat", err)
+                if (err != null) overlay.showMessage("Error", err)
                 done()
             }
         }.start()
@@ -269,12 +269,12 @@ class MainActivity : Activity() {
 
     fun installAddon(id: String, name: String) {
         var res = ""
-        runBusy("Memasang $name", { res = Py.call("install", id) }) { if (res.isNotEmpty()) showMessages("Pemasangan", res) }
+        runBusy("Installing $name", { res = Py.call("install", id) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
     }
 
     fun installZip(url: String) {
         var res = ""
-        runBusy("Memasang dari zip", { res = Py.call("install_zip_url", url) }) { if (res.isNotEmpty()) showMessages("Pemasangan", res) }
+        runBusy("Installing from zip", { res = Py.call("install_zip_url", url) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
     }
 
     fun resolveAndPlay(url: String, title: String) {
@@ -283,7 +283,7 @@ class MainActivity : Activity() {
             return
         }
         var res: org.json.JSONObject? = null
-        runBusy("Menyediakan strim…", { res = org.json.JSONObject(Py.call("run", url)) }) {
+        runBusy("Preparing stream…", { res = org.json.JSONObject(Py.call("run", url)) }) {
             val r = res
             if (r != null) playResolved(r, title)
         }
@@ -299,9 +299,9 @@ class MainActivity : Activity() {
             for (i in 0 until sa.length()) subs.add(sa.getString(i))
             startPlayer(resolved, title, subs, r.optString("headers", ""))
         } else if (redirect != null) {
-            push(pluginScreen(this, redirect, title.ifEmpty { "Addon" }))
+            push(pluginScreen(this, redirect, title.ifEmpty { "Addons" }))
         } else {
-            overlay.showMessage("Tidak dapat main", if (err.isNotEmpty()) err else "Addon tidak memberi pautan video.")
+            overlay.showMessage("Cannot play", if (err.isNotEmpty()) err else "The addon returned no video link.")
         }
     }
 

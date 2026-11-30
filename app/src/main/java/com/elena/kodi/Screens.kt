@@ -88,6 +88,8 @@ class PosterCard(c: Context, title: String, path: String, progress: Float, onCli
     }
 }
 
+val SETTINGS_CATS = listOf("VR Mode", "Video & Subtitles", "Gamepad Controls", "System", "Menus")
+
 class HomeScreen(act: MainActivity) : Screen(act) {
     private val root = FrameLayout(act)
     private val bannerBox = LinearLayout(act)
@@ -96,9 +98,8 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private val subScroll = ScrollView(act)
     private val status = tv(act, "", 20f, Col.TEXT)
     private val menuViews = ArrayList<FocusRow>()
+    private var items: List<MItem> = emptyList()
     private var curMenu = -1
-    private var firstMenu: View? = null
-    private val labels = listOf("Sejarah", "Terbaru", "Pustaka", "Layari", "Addon", "Elenaku")
 
     override val view: View get() = root
 
@@ -108,7 +109,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(act.dp(30), act.dp(10), act.dp(30), act.dp(8))
 
-        // logo tengah
         val logo = ImageView(act)
         logo.setImageResource(R.mipmap.ic_launcher)
         roundClip(logo, act.dp(24))
@@ -121,25 +121,10 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         bannerBox.gravity = Gravity.CENTER_HORIZONTAL
         col.addView(bannerBox, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        // menu utama: label dibahagi rata
         menuRow.orientation = LinearLayout.HORIZONTAL
         menuRow.setPadding(0, act.dp(14), 0, act.dp(8))
-        labels.forEachIndexed { i, label ->
-            val r = FocusRow(act)
-            r.id = View.generateViewId()
-            r.setPadding(act.dp(8), act.dp(8), act.dp(8), act.dp(8))
-            val t = tv(act, label, 24f, Col.TEXT, false)
-            t.gravity = Gravity.CENTER
-            r.addView(t)
-            r.setOnFocusChangeListener { _, has -> if (has) showSub(i) }
-            r.onActivate = { subRows().firstOrNull()?.requestFocus() }
-            menuViews.add(r)
-            menuRow.addView(r, LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginStart = act.dp(3); it.marginEnd = act.dp(3) })
-        }
-        firstMenu = menuViews.firstOrNull()
         col.addView(menuRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        // submenu: teks tengah, malap
         subBox.orientation = LinearLayout.VERTICAL
         subBox.gravity = Gravity.CENTER_HORIZONTAL
         subScroll.isVerticalScrollBarEnabled = false
@@ -147,22 +132,43 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         col.addView(subScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        // tindakan kanan atas
-        val upd = FocusRow(act)
-        upd.addView(tv(act, "↻  Imbas semula", 20f, Col.DIM))
-        upd.onActivate = { act.ensureScan(true) { refresh() } }
-        root.addView(upd, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).also {
-            it.topMargin = act.dp(8)
-            it.rightMargin = act.dp(20)
-        })
-
-        // pil status ala toast
         status.setPadding(act.dp(22), act.dp(8), act.dp(22), act.dp(8))
         status.background = rounded(Color.parseColor("#F20B0F16"), act.dp(10).toFloat(), Col.ACCENT, act.dp(2))
         status.visibility = View.GONE
         root.addView(status, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).also {
             it.topMargin = act.dp(14)
         })
+    }
+
+    private fun buildMenu() {
+        items = MenuCfg.load()
+        menuRow.removeAllViews()
+        menuViews.clear()
+        items.forEachIndexed { i, m ->
+            val r = FocusRow(act)
+            r.id = View.generateViewId()
+            r.setPadding(act.dp(8), act.dp(8), act.dp(8), act.dp(8))
+            val t = tv(act, m.label, 24f, Col.TEXT, false)
+            t.gravity = Gravity.CENTER
+            t.maxLines = 1
+            t.ellipsize = TextUtils.TruncateAt.END
+            r.addView(t)
+            r.setOnFocusChangeListener { _, has -> if (has) showSub(i) }
+            r.onActivate = {
+                if (m.type == "settings") {
+                    act.push(SettingsScreen(act, 0))
+                } else {
+                    showSub(i)
+                    subRows().firstOrNull()?.requestFocus()
+                }
+            }
+            menuViews.add(r)
+            menuRow.addView(r, LinearLayout.LayoutParams(0, WRAP, 1f).also {
+                it.marginStart = act.dp(3)
+                it.marginEnd = act.dp(3)
+            })
+        }
+        if (curMenu !in items.indices) curMenu = 0
     }
 
     private fun subRows(): List<FocusRow> = (0 until subBox.childCount).mapNotNull { subBox.getChildAt(it) as? FocusRow }
@@ -182,24 +188,27 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun showSub(i: Int) {
+        val m = items.getOrNull(i) ?: return
         curMenu = i
         subBox.removeAllViews()
-        when (i) {
-            0 -> {
+        when (m.type) {
+            "history" -> {
                 val rec = History.recent(15).filter { it.path.startsWith("http") || File(it.path).exists() }
                 val paths = rec.map { it.path }
-                if (rec.isEmpty()) sub("(belum ada sejarah)") {}
+                if (rec.isEmpty()) sub("(no history yet)") {}
                 rec.forEachIndexed { k, e -> sub(titleOf(e.path)) { act.playPaths(paths, k) } }
-                if (rec.isNotEmpty()) sub("Semua sejarah →") { act.push(recentScreen(act)) }
+                if (rec.isNotEmpty()) sub("All history →") { act.push(recentScreen(act)) }
             }
-            1 -> {
+            "latest" -> {
                 val fresh = Library.items.sortedByDescending { it.modified }.take(15)
                 val paths = fresh.map { it.path }
-                if (fresh.isEmpty()) sub(if (act.hasAccess()) "(belum ada video)" else "Beri akses fail") { if (!act.hasAccess()) act.requestAccess() }
+                if (fresh.isEmpty()) {
+                    sub(if (act.hasAccess()) "(no videos yet)" else "Grant file access") { if (!act.hasAccess()) act.requestAccess() }
+                }
                 fresh.forEachIndexed { k, v -> sub(v.name.substringBeforeLast('.')) { act.playPaths(paths, k) } }
             }
-            2 -> {
-                sub("Semua folder →") { act.push(FolderScreen(act)) }
+            "library" -> {
+                sub("All folders →") { act.push(FolderScreen(act)) }
                 val groups = Library.items.groupBy { File(it.path).parent ?: "/" }
                     .entries.sortedBy { File(it.key).name.lowercase() }
                 for ((dir, vids) in groups.take(40)) {
@@ -209,24 +218,27 @@ class HomeScreen(act: MainActivity) : Screen(act) {
                     }
                 }
             }
-            3 -> {
-                sub("Pelayar fail") { act.push(FileBrowserScreen(act)) }
-                sub("Buka URL / pautan strim") { act.promptUrl() }
+            "browse" -> {
+                sub("File browser") { act.push(FileBrowserScreen(act)) }
+                sub("Open URL / stream link") { act.promptUrl() }
             }
-            4 -> {
-                sub("Addon saya") { act.push(installedScreen(act)) }
-                sub("Pasang dari repo") { act.push(reposScreen(act)) }
-                sub("Tambah repo / pasang zip (URL)") {
-                    act.promptText("URL zip repo / addon", "https://") { u -> act.installZip(u) }
+            "addons" -> {
+                sub("My addons") { act.push(installedScreen(act)) }
+                sub("Install from repository") { act.push(reposScreen(act)) }
+                sub("Add repo / install zip (URL)") {
+                    act.promptText("Repo / addon zip URL", "https://") { u -> act.installZip(u) }
                 }
             }
+            "settings" -> {
+                SETTINGS_CATS.forEachIndexed { k, n -> sub(n) { act.push(SettingsScreen(act, k)) } }
+            }
             else -> {
-                val cats = listOf("VR Mode", "Video & Sarikata", "Kawalan Gamepad", "Sistem")
-                cats.forEachIndexed { k, n -> sub(n) { act.push(SettingsScreen(act, k)) } }
+                if (m.entries.isEmpty()) sub("(empty — add entries in Elenaku → Menus)") {}
+                for (e in m.entries) sub(e.label) { MenuCfg.openEntry(act, e) }
             }
         }
         val rows = subRows()
-        val me = menuViews[i]
+        val me = menuViews.getOrNull(i) ?: return
         for (r in rows) r.nextFocusUpId = me.id
         rows.firstOrNull()?.let { me.nextFocusDownId = it.id }
         subScroll.scrollTo(0, 0)
@@ -246,24 +258,22 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private fun refresh() {
         bannerBox.removeAllViews()
         if (!act.hasAccess()) {
-            bannerBox.addView(banner("Akses fail diperlukan untuk imbas video — tekan untuk benarkan") { act.requestAccess() })
+            bannerBox.addView(banner("File access needed to scan videos — tap to allow") { act.requestAccess() })
         }
         Updater.latest?.let { u ->
-            bannerBox.addView(banner("Kemas kini ${u.tag} tersedia — tekan untuk pasang") { act.offerUpdate(u) })
+            bannerBox.addView(banner("Update ${u.tag} available — tap to install") { act.offerUpdate(u) })
         }
-        if (curMenu in 0..5) {
-            val had = subBox.hasFocus()
-            val keep = subRows().indexOfFirst { it.hasFocus() }
-            showSub(curMenu)
-            if (had) subRows().getOrNull(keep.coerceAtLeast(0))?.requestFocus()
-        }
+        val had = subBox.hasFocus()
+        val keep = subRows().indexOfFirst { it.hasFocus() }
+        showSub(curMenu.coerceAtLeast(0))
+        if (had) subRows().getOrNull(keep.coerceAtLeast(0))?.requestFocus()
     }
 
     override fun onShow() {
-        if (curMenu < 0) showSub(0) else showSub(curMenu)
+        buildMenu()
         refresh()
-        if (hasAccessAndNotScanned()) {
-            status.text = "Mengimbas perpustakaan…"
+        if (act.hasAccess() && !Library.scanned) {
+            status.text = "Scanning library…"
             status.visibility = View.VISIBLE
         }
         act.ensureScan {
@@ -276,9 +286,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun hasAccessAndNotScanned() = act.hasAccess() && !Library.scanned
-
-    override fun focusTarget(): View? = firstMenu
+    override fun focusTarget(): View? = menuViews.getOrNull(curMenu.coerceAtLeast(0))
 }
 
 // ------------------------------------------------------------------ Senarai
@@ -405,16 +413,16 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
 
 fun buildFolderEntries(act: MainActivity): List<Entry> {
     val out = ArrayList<Entry>()
-    out.add(Entry("Imbas semula perpustakaan", "Cari video baharu dalam storan") {
+    out.add(Entry("Rescan library", "Find new videos in storage") {
         act.ensureScan(true) { (act.current() as? ListScreen)?.reload() }
     })
-    out.add(Entry("Buka URL / pautan strim", "http(s)://… (mp4, mkv, m3u8, mpd)") { act.promptUrl() })
+    out.add(Entry("Open URL / stream link", "http(s)://… (mp4, mkv, m3u8, mpd)") { act.promptUrl() })
     if (!act.hasAccess()) {
-        out.add(Entry("Akses fail belum diberi", "Tekan untuk benarkan akses") { act.requestAccess() })
+        out.add(Entry("File access not granted", "Press to allow access") { act.requestAccess() })
         return out
     }
     if (!Library.scanned) {
-        out.add(Entry("Mengimbas video…", "Sila tunggu sebentar") {})
+        out.add(Entry("Scanning videos…", "Please wait a moment") {})
         return out
     }
     val groups = Library.items.groupBy { File(it.path).parent ?: "/" }
@@ -447,13 +455,13 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>): List<Entry> {
 fun videoListScreen(act: MainActivity, title: String, vids: List<VideoItem>): ListScreen =
     ListScreen(act, title) { videoEntries(act, vids) }
 
-fun recentScreen(act: MainActivity): ListScreen = ListScreen(act, "Terkini") {
+fun recentScreen(act: MainActivity): ListScreen = ListScreen(act, "Recent") {
     val rec = History.recent(60).filter { it.path.startsWith("http") || File(it.path).exists() }
     val paths = rec.map { it.path }
     rec.mapIndexed { i, e ->
         Entry(
             titleOf(e.path),
-            if (e.path.startsWith("/")) File(e.path).parent ?: "" else "Strim",
+            if (e.path.startsWith("/")) File(e.path).parent ?: "" else "Stream",
             if (e.pos > 5000) fmtTime(e.pos) else "",
             e.path,
             if (e.dur > 0) e.pos.toFloat() / e.dur else 0f
@@ -468,7 +476,7 @@ class FolderScreen(act: MainActivity) : ListScreen(act, "Video", { buildFolderEn
     }
 }
 
-class FileBrowserScreen(act: MainActivity) : ListScreen(act, "Fail", { emptyList() }) {
+class FileBrowserScreen(act: MainActivity) : ListScreen(act, "Files", { emptyList() }) {
     private var cur: File? = null
     private val roots = Library.roots(act)
 
@@ -481,12 +489,12 @@ class FileBrowserScreen(act: MainActivity) : ListScreen(act, "Fail", { emptyList
         val c = cur
         if (c == null) {
             for (r in roots) {
-                val label = if (r == Environment.getExternalStorageDirectory()) "Storan dalaman" else r.name
+                val label = if (r == Environment.getExternalStorageDirectory()) "Internal storage" else r.name
                 out.add(Entry(label, r.absolutePath) { go(r) })
             }
             return out
         }
-        out.add(Entry("..", "Naik satu tahap") { go(if (roots.contains(c)) null else c.parentFile) })
+        out.add(Entry("..", "Up one level") { go(if (roots.contains(c)) null else c.parentFile) })
         val kids = c.listFiles()?.filter { !it.name.startsWith(".") } ?: emptyList()
         for (d in kids.filter { it.isDirectory }.sortedBy { it.name.lowercase() }) {
             out.add(Entry(d.name) { go(d) })
@@ -530,7 +538,7 @@ class SettingsScreen(act: MainActivity, private val startCat: Int = 0) : Screen(
     private val catRows = ArrayList<FocusRow>()
     private var curCat = -1
     private var curList: SettingsList? = null
-    private val cats = listOf("VR Mode", "Video & Sarikata", "Kawalan Gamepad", "Sistem")
+    private val cats = SETTINGS_CATS
 
     override val view: View get() = root
 
@@ -562,7 +570,7 @@ class SettingsScreen(act: MainActivity, private val startCat: Int = 0) : Screen(
         body.addView(rightBox, rb)
         col.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
         col.addView(
-            tv(act, "Kiri/Kanan: tukar nilai   A: pilih   B: kembali", 13f, Col.DIM),
+            tv(act, "Left/Right: change value   A: select   B: back", 13f, Col.DIM),
             LinearLayout.LayoutParams(WRAP, WRAP)
         )
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -592,7 +600,7 @@ class SettingsScreen(act: MainActivity, private val startCat: Int = 0) : Screen(
     }
 
     private fun beginCapture(a: Act) {
-        act.overlay.showMessage("Tetapkan: ${a.label}", "Tekan butang pada gamepad / papan kekunci…\n(Tekan Back untuk batal)", null)
+        act.overlay.showMessage("Set: ${a.label}", "Press a button on the gamepad / keyboard…\n(Press Back to cancel)", null)
         act.captureKey = { code ->
             Keymap.set(a, code)
             act.overlay.dismiss()
@@ -602,52 +610,59 @@ class SettingsScreen(act: MainActivity, private val startCat: Int = 0) : Screen(
 
     private fun items(i: Int): List<SettingItem> = when (i) {
         0 -> listOf(
-            toggleItem("VR Mode (skrin berbelah kiri/kanan)", { Prefs.vr }, { Prefs.vr = it }),
-            choiceItem("Format video 3D", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
-            choiceItem("Nisbah gambar VR", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
-            numberItem("Zum video VR", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
-            numberItem("Jarak mata (laras manual)", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
-            numberItem("Anjakan menegak", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
-            numberItem("Saiz menu/UI dalam VR", 50, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
-            choiceItem("Mod aspek video", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it })
+            toggleItem("VR Mode (split screen left/right)", { Prefs.vr }, { Prefs.vr = it }),
+            choiceItem("3D video format", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
+            choiceItem("VR aspect ratio", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
+            numberItem("VR video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
+            numberItem("Eye distance (manual adjust)", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
+            numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
+            numberItem("Menu/UI size in VR", 50, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
+            choiceItem("Video aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it })
         )
         1 -> listOf(
-            toggleItem("Muat sarikata luar automatik (.srt .vtt .ass)", { Prefs.subExt }, { Prefs.subExt = it }),
-            toggleItem("Hidupkan sarikata secara automatik", { Prefs.subAuto }, { Prefs.subAuto = it }),
-            choiceItem("Bahasa sarikata pilihan", Cfg.langNames, { Prefs.subLang }, { Prefs.subLang = it }),
-            choiceItem("Bahasa audio pilihan", Cfg.langNames, { Prefs.audioLang }, { Prefs.audioLang = it }),
-            numberItem("Saiz sarikata", 12, 60, 2, "", { Prefs.subSize }, { Prefs.subSize = it }),
-            choiceItem("Warna sarikata", Cfg.subColors, { Prefs.subColor }, { Prefs.subColor = it }),
-            choiceItem("Latar sarikata", Cfg.subBgs, { Prefs.subBg }, { Prefs.subBg = it }),
-            toggleItem("Garisan tepi / bayang", { Prefs.subOutline }, { Prefs.subOutline = it }),
-            numberItem("Kedudukan sarikata dari bawah", 0, 40, 2, "%", { Prefs.subPos }, { Prefs.subPos = it }),
-            choiceItem("Encoding sarikata (jika bukan UTF-8)", Cfg.encLabels, { Prefs.subEnc }, { Prefs.subEnc = it }),
-            toggleItem("Sambung dari kedudukan terakhir", { Prefs.resume }, { Prefs.resume = it }),
-            numberItem("Lompatan kecil", 5, 60, 5, " saat", { Prefs.seekSmall }, { Prefs.seekSmall = it }),
-            numberItem("Lompatan besar", 30, 300, 10, " saat", { Prefs.seekBig }, { Prefs.seekBig = it }),
-            choiceItem("Kelajuan asal", Cfg.speedLabels, { Prefs.speed }, { Prefs.speed = it })
+            toggleItem("Auto-load external subtitles (.srt .vtt .ass)", { Prefs.subExt }, { Prefs.subExt = it }),
+            toggleItem("Turn subtitles on automatically", { Prefs.subAuto }, { Prefs.subAuto = it }),
+            choiceItem("Preferred subtitle language", Cfg.langNames, { Prefs.subLang }, { Prefs.subLang = it }),
+            choiceItem("Preferred audio language", Cfg.langNames, { Prefs.audioLang }, { Prefs.audioLang = it }),
+            numberItem("Subtitle size", 12, 60, 2, "", { Prefs.subSize }, { Prefs.subSize = it }),
+            choiceItem("Subtitle color", Cfg.subColors, { Prefs.subColor }, { Prefs.subColor = it }),
+            choiceItem("Subtitle background", Cfg.subBgs, { Prefs.subBg }, { Prefs.subBg = it }),
+            toggleItem("Outline / shadow", { Prefs.subOutline }, { Prefs.subOutline = it }),
+            numberItem("Subtitle position from bottom", 0, 40, 2, "%", { Prefs.subPos }, { Prefs.subPos = it }),
+            choiceItem("Subtitle encoding (if not UTF-8)", Cfg.encLabels, { Prefs.subEnc }, { Prefs.subEnc = it }),
+            toggleItem("Resume from last position", { Prefs.resume }, { Prefs.resume = it }),
+            numberItem("Small seek", 5, 60, 5, " sec", { Prefs.seekSmall }, { Prefs.seekSmall = it }),
+            numberItem("Big seek", 30, 300, 10, " sec", { Prefs.seekBig }, { Prefs.seekBig = it }),
+            choiceItem("Default speed", Cfg.speedLabels, { Prefs.speed }, { Prefs.speed = it })
         )
         2 -> Act.values().map { a ->
             actionItem(a.label, { Keymap.nameOf(a) }) { beginCapture(a) }
-        } + actionItem("Set semula semua ke asal") {
+        } + actionItem("Reset all to default") {
             Keymap.resetAll()
             curList?.refreshAll()
         }
+        4 -> listOf(
+            actionItem("Edit / add menus") { act.push(menuEditorScreen(act)) },
+            actionItem("Reset menus to default") {
+                MenuCfg.reset()
+                act.overlay.showMessage("Menus", "Menus reset to default.")
+            }
+        )
         else -> listOf(
             actionItem(
-                "Semak kemas kini sekarang",
-                { Updater.latest?.let { "Tersedia ${it.tag}" } ?: "v${BuildConfig.VERSION_NAME}" }
+                "Check for updates now",
+                { Updater.latest?.let { "Available ${it.tag}" } ?: "v${BuildConfig.VERSION_NAME}" }
             ) { act.checkUpdate(true) { curList?.refreshAll() } },
-            toggleItem("Semak kemas kini bila app dibuka", { Prefs.autoUpdate }, { Prefs.autoUpdate = it }),
-            actionItem("Imbas semula perpustakaan video", { "${Library.items.size} video" }) {
+            toggleItem("Check for updates on app start", { Prefs.autoUpdate }, { Prefs.autoUpdate = it }),
+            actionItem("Rescan video library", { "${Library.items.size} video" }) {
                 act.ensureScan(true) { curList?.refreshAll() }
             },
-            actionItem("Kosongkan sejarah tontonan") {
+            actionItem("Clear watch history") {
                 History.clear()
                 curList?.refreshAll()
             },
-            infoItem("Versi", "ElenaKodi ${BuildConfig.VERSION_NAME}"),
-            infoItem("Sumber kemas kini", "github.com/${Updater.REPO}")
+            infoItem("Version", "ElenaKodi ${BuildConfig.VERSION_NAME}"),
+            infoItem("Update source", "github.com/${Updater.REPO}")
         )
     }
 }

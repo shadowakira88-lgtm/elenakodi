@@ -89,7 +89,7 @@ object Library {
                 if (!f.isFile || f.extension.lowercase() !in SUB_EXT) continue
                 if (!f.name.startsWith(base, ignoreCase = true)) continue
                 var lab = f.nameWithoutExtension.substring(base.length).trim('.', '_', '-', ' ')
-                if (lab.isEmpty()) lab = "Sarikata"
+                if (lab.isEmpty()) lab = "Subtitle"
                 out.add(SubSource("$lab (${f.extension.lowercase()})", lab.lowercase(), f.absolutePath, null))
             }
         }

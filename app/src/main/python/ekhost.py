@@ -26,7 +26,7 @@ SKIP_PREFIX = ("xbmc.", "kodi.", "inputstream.", "resource.", "vfs.", "pvr.", "a
                "audioencoder.", "screensaver.", "visualization.", "game.", "skin.")
 BUILTIN_REPO = {
     "id": "repository.xbmc.org",
-    "name": "Kodi Add-on repository (rasmi)",
+    "name": "Kodi Add-on repository (official)",
     "info": "https://mirrors.kodi.tv/addons/omega/addons.xml.gz",
     "datadir": "https://mirrors.kodi.tv/addons/omega",
     "zip": True,
@@ -218,12 +218,12 @@ def list_repo_addons(repo_id, mode):
         if r["id"] == repo_id:
             repo = r
     if repo is None:
-        return json.dumps({"error": "Repo tidak dijumpai"})
+        return json.dumps({"error": "Repo not found"})
     try:
-        status("Memuat senarai addon…")
+        status("Loading addon list…")
         lst = repo_addons(repo)
     except Exception as e:
-        return json.dumps({"error": "Gagal baca repo: %s" % e})
+        return json.dumps({"error": "Failed to read repo: %s" % e})
     out = []
     for i in lst:
         if mode == "video":
@@ -242,7 +242,7 @@ def _install_zip(data):
     names = z.namelist()
     top = names[0].split("/")[0]
     if top + "/addon.xml" not in names:
-        raise Exception("Zip bukan addon Kodi")
+        raise Exception("Zip is not a Kodi addon")
     target = os.path.join(addons_dir(), top)
     if os.path.isdir(target):
         shutil.rmtree(target)
@@ -283,13 +283,13 @@ def _install(aid, msgs):
         return
     found = _find_in_repos(aid)
     if not found:
-        msgs.append("Tidak dijumpai dalam repo: " + aid)
+        msgs.append("Not found in repo: " + aid)
         return
     a, r = found
-    status("Memuat turun %s %s…" % (aid, a["version"]))
+    status("Downloading %s %s…" % (aid, a["version"]))
     url = "%s/%s/%s-%s.zip" % (r["datadir"].rstrip("/"), aid, aid, a["version"])
     _install_zip(http_get(url, timeout=180))
-    msgs.append("Dipasang: %s %s" % (aid, a["version"]))
+    msgs.append("Installed: %s %s" % (aid, a["version"]))
     _install_deps(aid, msgs)
 
 
@@ -308,25 +308,25 @@ def install(aid):
     try:
         _install(aid, msgs)
         if not msgs:
-            msgs.append("Sudah dipasang: " + aid)
+            msgs.append("Already installed: " + aid)
     except Exception as e:
-        msgs.append("Ralat: %s" % e)
+        msgs.append("Error: %s" % e)
     return json.dumps({"messages": msgs})
 
 
 def install_zip_url(url):
     msgs = []
     try:
-        status("Memuat turun zip…")
+        status("Downloading zip…")
         data = http_get(url, timeout=180)
         aid = _install_zip(data)
-        msgs.append("Dipasang: " + aid)
+        msgs.append("Installed: " + aid)
         _install_deps(aid, msgs)
         info = installed_info(aid)
         if info and info["kind"] == "repo":
-            msgs.append("Repo sudah didaftar. Buka Addon → Pasang dari repo.")
+            msgs.append("Repo registered. Open Addons → Install from repository.")
     except Exception as e:
-        msgs.append("Ralat: %s" % e)
+        msgs.append("Error: %s" % e)
     return json.dumps({"messages": msgs})
 
 
@@ -583,7 +583,7 @@ def run(url):
         aid = pu.netloc
         info = installed_info(aid)
         if not info:
-            return json.dumps({"error": "Addon tidak dipasang: " + aid})
+            return json.dumps({"error": "Addon not installed: " + aid})
         adir = os.path.join(addons_dir(), aid)
         script = os.path.join(adir, info["plugin_lib"] or "default.py")
         st = State()

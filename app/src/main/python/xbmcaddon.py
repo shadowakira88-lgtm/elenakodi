@@ -51,7 +51,7 @@ class Addon(object):
 
     def openSettings(self):
         if ekhost.UI:
-            ekhost.UI.notify("Tetapan", "Buka Addon → Addon saya → Tetapan")
+            ekhost.UI.notify("Settings", "Open Addons → My addons → Settings")
 
     def getLocalizedString(self, id):
         return ekhost.strings(self._id).get(int(id), "")

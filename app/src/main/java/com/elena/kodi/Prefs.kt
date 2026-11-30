@@ -61,52 +61,52 @@ object Prefs {
 }
 
 object Cfg {
-    val ratios = listOf("Auto", "16:9", "4:3", "21:9", "1:1", "Regang")
+    val ratios = listOf("Auto", "16:9", "4:3", "21:9", "1:1", "Stretch")
     val ratioVals = floatArrayOf(0f, 16f / 9f, 4f / 3f, 21f / 9f, 1f, -1f)
-    val formats3d = listOf("Biasa (2D)", "Sebelah-menyebelah (SBS)", "Atas-bawah (TAB)")
-    val aspect = listOf("Muat", "Penuh (crop)", "Regang")
-    val subColors = listOf("Putih", "Kuning", "Hijau", "Cyan", "Oren")
+    val formats3d = listOf("Normal (2D)", "Side by side (SBS)", "Top-bottom (TAB)")
+    val aspect = listOf("Fit", "Fill (crop)", "Stretch")
+    val subColors = listOf("White", "Yellow", "Green", "Cyan", "Orange")
     val subColorVals = intArrayOf(
         Color.parseColor("#FFFFFF"), Color.parseColor("#FFEB3B"), Color.parseColor("#69F0AE"),
         Color.parseColor("#40E0FF"), Color.parseColor("#FFAB40")
     )
-    val subBgs = listOf("Tiada", "Separa", "Hitam")
+    val subBgs = listOf("None", "Semi", "Black")
     val subBgVals = intArrayOf(Color.TRANSPARENT, Color.parseColor("#99000000"), Color.BLACK)
-    val langNames = listOf("Auto", "Melayu", "Inggeris", "Indonesia", "Cina", "Arab", "Jepun", "Korea")
+    val langNames = listOf("Auto", "Malay", "English", "Indonesian", "Chinese", "Arabic", "Japanese", "Korean")
     val langCodes = listOf("", "ms", "en", "id", "zh", "ar", "ja", "ko")
     val encNames = listOf("Windows-1252", "Windows-1256", "GBK", "Shift_JIS", "EUC-KR", "Windows-1254", "Windows-1251")
     val encLabels = listOf(
-        "Windows-1252 (Latin)", "Windows-1256 (Arab)", "GBK (Cina)", "Shift_JIS (Jepun)",
-        "EUC-KR (Korea)", "Windows-1254 (Turki)", "Windows-1251 (Cyrillic)"
+        "Windows-1252 (Latin)", "Windows-1256 (Arabic)", "GBK (Chinese)", "Shift_JIS (Japanese)",
+        "EUC-KR (Korean)", "Windows-1254 (Turkish)", "Windows-1251 (Cyrillic)"
     )
     val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     val speedLabels = listOf("0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x")
-    val ffmpeg = listOf("Mati", "Sandaran", "Utama")
+    val ffmpeg = listOf("Off", "Fallback", "Primary")
 }
 
 enum class Act(val label: String, vararg val defaults: Int) {
     PLAY_PAUSE(
-        "Main / Jeda",
+        "Play / Pause",
         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
         KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
         KeyEvent.KEYCODE_MEDIA_PAUSE
     ),
-    SEEK_BACK("Undur (kecil)", KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND),
-    SEEK_FWD("Maju (kecil)", KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD),
-    SEEK_BACK_BIG("Undur (besar)", KeyEvent.KEYCODE_DPAD_DOWN),
-    SEEK_FWD_BIG("Maju (besar)", KeyEvent.KEYCODE_DPAD_UP),
-    PREV("Video sebelum", KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_PAGE_UP),
-    NEXT("Video seterusnya", KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_PAGE_DOWN),
-    SUB_MENU("Menu sarikata", KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_S),
-    AUDIO_MENU("Menu audio", KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_A),
-    QUICK_MENU("Tetapan pantas", KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_M),
-    VR_TOGGLE("Hidup/Mati VR", KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_V),
-    SUB_DELAY_MINUS("Sarikata lebih awal", KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_G),
-    SUB_DELAY_PLUS("Sarikata lebih lewat", KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_H),
-    SPEED("Tukar kelajuan"),
-    ASPECT("Tukar mod aspek", KeyEvent.KEYCODE_BUTTON_THUMBR),
-    INFO("Tunjuk maklumat (OSD)", KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_I),
-    EXIT("Keluar pemain", KeyEvent.KEYCODE_BUTTON_B)
+    SEEK_BACK("Seek back (small)", KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND),
+    SEEK_FWD("Seek forward (small)", KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD),
+    SEEK_BACK_BIG("Seek back (big)", KeyEvent.KEYCODE_DPAD_DOWN),
+    SEEK_FWD_BIG("Seek forward (big)", KeyEvent.KEYCODE_DPAD_UP),
+    PREV("Previous video", KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_PAGE_UP),
+    NEXT("Next video", KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_PAGE_DOWN),
+    SUB_MENU("Subtitle menu", KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_S),
+    AUDIO_MENU("Audio menu", KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_A),
+    QUICK_MENU("Quick settings", KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_M),
+    VR_TOGGLE("VR on/off", KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_V),
+    SUB_DELAY_MINUS("Subtitles earlier", KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_G),
+    SUB_DELAY_PLUS("Subtitles later", KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_H),
+    SPEED("Change speed"),
+    ASPECT("Change aspect mode", KeyEvent.KEYCODE_BUTTON_THUMBR),
+    INFO("Show info (OSD)", KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_I),
+    EXIT("Exit player", KeyEvent.KEYCODE_BUTTON_B)
 }
 
 object Keymap {
@@ -139,7 +139,7 @@ object Keymap {
         return when {
             c > 0 -> keyName(c)
             c < 0 -> "—"
-            a.defaults.isEmpty() -> "(tiada)"
+            a.defaults.isEmpty() -> "(none)"
             else -> a.defaults.take(2).joinToString(" / ") { keyName(it) }
         }
     }

@@ -28,7 +28,7 @@ object Updater {
                 c.setRequestProperty("Accept", "application/vnd.github+json")
                 c.setRequestProperty("User-Agent", "ElenaKodi")
                 if (c.responseCode != 200) {
-                    cb(null, "Gagal semak kemas kini (HTTP ${c.responseCode})")
+                    cb(null, "Update check failed (HTTP ${c.responseCode})")
                     return@Thread
                 }
                 val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
@@ -48,7 +48,7 @@ object Updater {
                     }
                 }
                 if (url.isEmpty()) {
-                    cb(null, "Tiada fail APK dalam release terkini")
+                    cb(null, "No APK in the latest release")
                     return@Thread
                 }
                 if (code > BuildConfig.VERSION_CODE) {
@@ -60,7 +60,7 @@ object Updater {
                     cb(null, null)
                 }
             } catch (e: Exception) {
-                cb(null, "Gagal semak kemas kini: ${e.message}")
+                cb(null, "Update check failed: ${e.message}")
             }
         }.start()
     }
@@ -78,7 +78,7 @@ object Updater {
                 c.instanceFollowRedirects = true
                 c.setRequestProperty("User-Agent", "ElenaKodi")
                 if (c.responseCode !in 200..299) {
-                    done(null, "Muat turun gagal (HTTP ${c.responseCode})")
+                    done(null, "Download failed (HTTP ${c.responseCode})")
                     return@Thread
                 }
                 val total = if (c.contentLengthLong > 0) c.contentLengthLong else info.size
@@ -104,7 +104,7 @@ object Updater {
                 }
                 done(out, null)
             } catch (e: Exception) {
-                done(null, "Muat turun gagal: ${e.message}")
+                done(null, "Download failed: ${e.message}")
             }
         }.start()
     }
@@ -115,7 +115,7 @@ object Updater {
             act.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}"))
             )
-            return "Benarkan 'Pasang app tidak dikenali' untuk ElenaKodi, kemudian tekan Kemas kini sekali lagi."
+            return "Allow 'Install unknown apps' for ElenaKodi, then tap Update again."
         }
         val uri = FileProvider.getUriForFile(act, "${act.packageName}.fileprovider", f)
         val i = Intent(Intent.ACTION_VIEW)

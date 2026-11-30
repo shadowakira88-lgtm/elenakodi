@@ -71,7 +71,7 @@ class PlayerActivity : Activity(), Player.Listener {
     private var audios: List<Emb> = emptyList()
     private var curEmb: Emb? = null
     private var delayMs = 0L
-    private var subLabel = "Mati"
+    private var subLabel = "Off"
     private var subChosen = false
     private var lastSubKey = -1
 
@@ -223,7 +223,7 @@ class PlayerActivity : Activity(), Player.Listener {
             Pair("▶ / ❚❚") { handleAct(Act.PLAY_PAUSE, 0) },
             Pair("▶▶") { handleAct(Act.SEEK_FWD, 0) },
             Pair("▶|") { handleAct(Act.NEXT, 0) },
-            Pair("Sarikata") { handleAct(Act.SUB_MENU, 0) },
+            Pair("Subtitles") { handleAct(Act.SUB_MENU, 0) },
             Pair("Audio") { handleAct(Act.AUDIO_MENU, 0) },
             Pair("Menu") { handleAct(Act.QUICK_MENU, 0) }
         )
@@ -284,7 +284,7 @@ class PlayerActivity : Activity(), Player.Listener {
         sb.append("   ${p.currentMediaItemIndex + 1}/${paths.size}")
         val sp = p.playbackParameters.speed
         if (sp != 1f) sb.append("   ${sp}x")
-        sb.append("   Sarikata: $subLabel")
+        sb.append("   Subtitles: $subLabel")
         if (subMode == 1 && delayMs != 0L) sb.append(String.format(" (%+.1fs)", delayMs / 1000.0))
         if (Prefs.vr) sb.append("   VR")
         statusTv.text = sb.toString()
@@ -353,7 +353,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val extraSubs = intent.getStringArrayListExtra("subs") ?: arrayListOf()
         if (Prefs.resume && h != null && h.pos > 10_000 && (h.dur <= 0 || h.pos < h.dur - 20_000)) {
             startPos = h.pos
-            toast("Sambung dari ${fmtTime(h.pos)}")
+            toast("Resume from ${fmtTime(h.pos)}")
         }
         onNewItem(first)
         p.setMediaItems(paths.map { MediaItem.fromUri(toUri(it)) }, startIndex, startPos)
@@ -393,7 +393,7 @@ class PlayerActivity : Activity(), Player.Listener {
         curEmb = null
         subChosen = false
         delayMs = 0L
-        subLabel = "Mati"
+        subLabel = "Off"
         lastSubKey = -1
         extSubs = if (Prefs.subExt) Library.findSubs(cleanUrl(path)) else emptyList()
         if (::subTv.isInitialized) setSubText(null)
@@ -414,7 +414,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val e = History.get(path) ?: return
         if (e.pos > 10_000 && (e.dur <= 0 || e.pos < e.dur - 20_000)) {
             p.seekTo(e.pos)
-            toast("Sambung dari ${fmtTime(e.pos)}")
+            toast("Resume from ${fmtTime(e.pos)}")
         }
     }
 
@@ -488,7 +488,7 @@ class PlayerActivity : Activity(), Player.Listener {
                 if (g.type == C.TRACK_TYPE_TEXT) {
                     s.add(Emb(g, i, trackLabel(f, s.size, false), lang))
                 } else if (g.type == C.TRACK_TYPE_AUDIO) {
-                    val sup = if (g.isTrackSupported(i)) "" else " (tiada decoder)"
+                    val sup = if (g.isTrackSupported(i)) "" else " (no decoder)"
                     a.add(Emb(g, i, trackLabel(f, a.size, true) + sup, lang))
                 }
             }
@@ -499,7 +499,7 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        overlay.showMessage("Ralat main video", "${error.errorCodeName}\n${error.message ?: ""}")
+        overlay.showMessage("Video playback error", "${error.errorCodeName}\n${error.message ?: ""}")
     }
 
     // ------------------------------------------------------------ sarikata
@@ -555,7 +555,7 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun setSubOff() {
         subMode = 0
         curEmb = null
-        subLabel = "Mati"
+        subLabel = "Off"
         cues = emptyList()
         setSubText(null)
         setTextDisabled(true)
@@ -581,7 +581,7 @@ class PlayerActivity : Activity(), Player.Listener {
             ui.post {
                 if (subMode == 1 && extIndex == i) {
                     cues = c
-                    if (c.isEmpty()) toast("Sarikata kosong / gagal dibaca")
+                    if (c.isEmpty()) toast("Subtitle empty / unreadable")
                 }
             }
         }.start()
@@ -663,38 +663,38 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun showSubMenu() {
         val labels = ArrayList<String>()
         val acts = ArrayList<() -> Unit>()
-        labels.add("Mati")
+        labels.add("Off")
         acts.add { setSubOff() }
         extSubs.forEachIndexed { i, s ->
-            labels.add("Fail: ${s.label}")
+            labels.add("File: ${s.label}")
             acts.add { selectExternal(i) }
         }
         embSubs.forEach { e ->
-            labels.add("Terbenam: ${e.label}")
+            labels.add("Embedded: ${e.label}")
             acts.add { selectEmbedded(e) }
         }
-        labels.add("Muat sarikata dari fail…")
+        labels.add("Load subtitle from file…")
         acts.add { pickSubFile() }
-        labels.add("Tetapan sarikata…")
+        labels.add("Subtitle settings…")
         acts.add { showSubSettings() }
         var sel = 0
         if (subMode == 1) sel = 1 + extIndex
         else if (subMode == 2) sel = 1 + extSubs.size + embSubs.indexOfFirst { it === curEmb }
-        overlay.showChoice("Sarikata", labels, sel.coerceAtLeast(0)) { i -> acts[i]() }
+        overlay.showChoice("Subtitles", labels, sel.coerceAtLeast(0)) { i -> acts[i]() }
     }
 
     private fun showSubSettings() {
         overlay.showSettings(
-            "Tetapan sarikata",
+            "Subtitle settings",
             listOf(
-                numberItem("Kelewatan sarikata (fail luar)", -30000, 30000, 100, " ms",
+                numberItem("Subtitle delay (external file)", -30000, 30000, 100, " ms",
                     { delayMs.toInt() }, { delayMs = it.toLong(); lastSubKey = -1 }),
-                numberItem("Saiz", 12, 60, 2, "", { Prefs.subSize }, { Prefs.subSize = it }),
-                choiceItem("Warna", Cfg.subColors, { Prefs.subColor }, { Prefs.subColor = it }),
-                choiceItem("Latar", Cfg.subBgs, { Prefs.subBg }, { Prefs.subBg = it }),
-                toggleItem("Garisan tepi / bayang", { Prefs.subOutline }, { Prefs.subOutline = it }),
-                numberItem("Kedudukan dari bawah", 0, 40, 2, "%", { Prefs.subPos }, { Prefs.subPos = it }),
-                choiceItem("Encoding (fail luar)", Cfg.encLabels, { Prefs.subEnc }, {
+                numberItem("Size", 12, 60, 2, "", { Prefs.subSize }, { Prefs.subSize = it }),
+                choiceItem("Color", Cfg.subColors, { Prefs.subColor }, { Prefs.subColor = it }),
+                choiceItem("Background", Cfg.subBgs, { Prefs.subBg }, { Prefs.subBg = it }),
+                toggleItem("Outline / shadow", { Prefs.subOutline }, { Prefs.subOutline = it }),
+                numberItem("Position from bottom", 0, 40, 2, "%", { Prefs.subPos }, { Prefs.subPos = it }),
+                choiceItem("Encoding (external file)", Cfg.encLabels, { Prefs.subEnc }, {
                     Prefs.subEnc = it
                     if (subMode == 1) selectExternal(extIndex)
                 })
@@ -727,7 +727,7 @@ class PlayerActivity : Activity(), Player.Listener {
                     selectExternal(extSubs.size - 1)
                 }
             } catch (e: Exception) {
-                ui.post { toast("Gagal baca fail sarikata") }
+                ui.post { toast("Failed to read subtitle file") }
             }
         }.start()
     }
@@ -736,7 +736,7 @@ class PlayerActivity : Activity(), Player.Listener {
 
     private fun showAudioMenu() {
         if (audios.isEmpty()) {
-            toast("Tiada trek audio")
+            toast("No audio tracks")
             return
         }
         val labels = audios.map { it.label }
@@ -760,20 +760,20 @@ class PlayerActivity : Activity(), Player.Listener {
 
     private fun showQuickMenu() {
         overlay.showSettings(
-            "Tetapan pantas",
+            "Quick settings",
             listOf(
-                choiceItem("Kelajuan", Cfg.speedLabels, { Prefs.speed }, { setSpeed(it) }),
-                choiceItem("Mod aspek", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it }),
+                choiceItem("Speed", Cfg.speedLabels, { Prefs.speed }, { setSpeed(it) }),
+                choiceItem("Aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it }),
                 toggleItem("VR Mode", { Prefs.vr }, { Prefs.vr = it }),
-                choiceItem("Format video 3D", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
-                choiceItem("Nisbah gambar VR", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
-                numberItem("Zum video VR", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
-                numberItem("Jarak mata", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
-                numberItem("Anjakan menegak", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
-                numberItem("Saiz UI dalam VR", 50, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
-                actionItem("Sarikata…") { overlay.dismiss(); showSubMenu() },
+                choiceItem("3D video format", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
+                choiceItem("VR aspect ratio", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
+                numberItem("VR video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
+                numberItem("Eye distance", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
+                numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
+                numberItem("VR UI size", 50, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
+                actionItem("Subtitles…") { overlay.dismiss(); showSubMenu() },
                 actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },
-                actionItem("Maklumat video…") { overlay.dismiss(); showInfo() }
+                actionItem("Video info…") { overlay.dismiss(); showInfo() }
             )
         ) { applyAll() }
     }
@@ -783,7 +783,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val v = p.videoFormat
         val a = p.audioFormat
         val sb = StringBuilder()
-        sb.append("Fail: ").append(curPath() ?: "").append('\n')
+        sb.append("File: ").append(curPath() ?: "").append('\n')
         if (v != null) {
             sb.append("Video: ${v.width}x${v.height} ${codecName(v.sampleMimeType)}")
             if (v.bitrate > 0) sb.append(" ${v.bitrate / 1000} kbps")
@@ -792,7 +792,7 @@ class PlayerActivity : Activity(), Player.Listener {
         if (a != null) {
             sb.append("Audio: ${codecName(a.sampleMimeType)} ${a.channelCount}ch ${a.sampleRate}Hz\n")
         }
-        overlay.showMessage("Maklumat video", sb.toString())
+        overlay.showMessage("Video info", sb.toString())
     }
 
     // ------------------------------------------------------------ kawalan
@@ -806,7 +806,7 @@ class PlayerActivity : Activity(), Player.Listener {
         showOsd(true)
     }
 
-    private fun delayText(): String = String.format("Kelewatan sarikata: %+.1f s", delayMs / 1000.0)
+    private fun delayText(): String = String.format("Subtitle delay: %+.1f s", delayMs / 1000.0)
 
     private fun handleAct(a: Act, rep: Int) {
         val p = player ?: return
@@ -830,7 +830,7 @@ class PlayerActivity : Activity(), Player.Listener {
             Act.VR_TOGGLE -> if (rep == 0) {
                 Prefs.vr = !Prefs.vr
                 applyAll()
-                toast("VR Mode: " + (if (Prefs.vr) "Hidup" else "Mati"))
+                toast("VR Mode: " + (if (Prefs.vr) "On" else "Off"))
             }
             Act.SUB_DELAY_MINUS -> {
                 delayMs -= 100
@@ -845,12 +845,12 @@ class PlayerActivity : Activity(), Player.Listener {
             Act.SPEED -> if (rep == 0) {
                 val n = (Prefs.speed + 1) % Cfg.speeds.size
                 setSpeed(n)
-                toast("Kelajuan: " + Cfg.speedLabels[n])
+                toast("Speed: " + Cfg.speedLabels[n])
             }
             Act.ASPECT -> if (rep == 0) {
                 Prefs.aspect = (Prefs.aspect + 1) % Cfg.aspect.size
                 applyAll()
-                toast("Aspek: " + Cfg.aspect[Prefs.aspect])
+                toast("Aspect: " + Cfg.aspect[Prefs.aspect])
             }
             Act.INFO -> if (rep == 0) showOsd(true)
             Act.EXIT -> if (rep == 0) finish()

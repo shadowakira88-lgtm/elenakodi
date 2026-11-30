@@ -20,7 +20,7 @@ object Py {
 
     @Synchronized
     private fun host(): PyObject {
-        val a = act ?: throw IllegalStateException("Tiada skrin aktif")
+        val a = act ?: throw IllegalStateException("No active screen")
         if (!Python.isStarted()) Python.start(AndroidPlatform(a.applicationContext))
         val h = host ?: Python.getInstance().getModule("ekhost").also {
             it.callAttr("init", File(a.filesDir, "kodi").absolutePath)
@@ -65,7 +65,7 @@ class PyUi {
             et.setSingleLine()
             AlertDialog.Builder(a()).setTitle(title).setView(et)
                 .setPositiveButton("OK") { _, _ -> done(et.text.toString()) }
-                .setNegativeButton("Batal") { _, _ -> done("\u0000cancel") }
+                .setNegativeButton("Cancel") { _, _ -> done("\u0000cancel") }
                 .setOnCancelListener { done("\u0000cancel") }
                 .show()
         } ?: "\u0000cancel"
@@ -74,8 +74,8 @@ class PyUi {
     fun yesno(title: String, msg: String): Boolean {
         return onUi<Boolean> { done ->
             AlertDialog.Builder(a()).setTitle(title).setMessage(msg)
-                .setPositiveButton("Ya") { _, _ -> done(true) }
-                .setNegativeButton("Tidak") { _, _ -> done(false) }
+                .setPositiveButton("Yes") { _, _ -> done(true) }
+                .setNegativeButton("No") { _, _ -> done(false) }
                 .setOnCancelListener { done(false) }
                 .show()
         } ?: false
@@ -101,7 +101,7 @@ class PyUi {
 
 class AsyncList(act: MainActivity, title: String, private val loader: () -> List<Entry>) :
     ListScreen(act, title, { emptyList() }) {
-    private var data: List<Entry> = listOf(Entry("Memuat…", "Sila tunggu") {})
+    private var data: List<Entry> = listOf(Entry("Loading…", "Please wait") {})
     private var started = false
 
     init {
@@ -119,7 +119,7 @@ class AsyncList(act: MainActivity, title: String, private val loader: () -> List
             val r = try {
                 loader()
             } catch (e: Exception) {
-                listOf(Entry("Ralat", e.message ?: e.toString()) {})
+                listOf(Entry("Error", e.message ?: e.toString()) {})
             }
             act.ui.post {
                 data = r
@@ -129,25 +129,25 @@ class AsyncList(act: MainActivity, title: String, private val loader: () -> List
     }
 
     fun refresh() {
-        data = listOf(Entry("Memuat…", "Sila tunggu") {})
+        data = listOf(Entry("Loading…", "Please wait") {})
         reload()
         start()
     }
 }
 
-fun addonsHome(act: MainActivity): ListScreen = ListScreen(act, "Addon") {
+fun addonsHome(act: MainActivity): ListScreen = ListScreen(act, "Addons") {
     listOf(
-        Entry("Addon saya", "Addon yang sudah dipasang (buka, tetapan, buang)") { act.push(installedScreen(act)) },
-        Entry("Pasang dari repo", "Pilih repo, kemudian pilih addon") { act.push(reposScreen(act)) },
-        Entry("Tambah repo / pasang zip (URL)", "URL fail .zip repo atau addon Kodi") {
-            act.promptText("URL zip repo / addon", "https://") { u -> act.installZip(u) }
+        Entry("My addons", "Installed addons (open, settings, remove)") { act.push(installedScreen(act)) },
+        Entry("Install from repository", "Choose a repo, then an addon") { act.push(reposScreen(act)) },
+        Entry("Add repo / install zip (URL)", "URL of a Kodi repo or addon .zip") {
+            act.promptText("Repo / addon zip URL", "https://") { u -> act.installZip(u) }
         }
     )
 }
 
 fun installedScreen(act: MainActivity): AsyncList {
     lateinit var self: AsyncList
-    self = AsyncList(act, "Addon saya") {
+    self = AsyncList(act, "My addons") {
         val arr = JSONArray(Py.call("list_installed"))
         val out = ArrayList<Entry>()
         for (i in 0 until arr.length()) {
@@ -159,14 +159,14 @@ fun installedScreen(act: MainActivity): AsyncList {
             out.add(Entry(name, "$id · v${o.getString("version")} · $kind", "") {
                 val opts = ArrayList<String>()
                 if (kind == "plugin") {
-                    opts.add("Buka")
-                    opts.add("Tetapan")
+                    opts.add("Open")
+                    opts.add("Settings")
                 }
-                opts.add("Buang")
+                opts.add("Remove")
                 act.overlay.showChoice(name, opts, 0) { n ->
                     when (opts[n]) {
-                        "Buka" -> act.push(pluginScreen(act, "plugin://$id/", name))
-                        "Tetapan" -> addonSettings(act, id, name)
+                        "Open" -> act.push(pluginScreen(act, "plugin://$id/", name))
+                        "Settings" -> addonSettings(act, id, name)
                         else -> Thread {
                             Py.call("uninstall", id)
                             act.ui.post { self.refresh() }
@@ -175,13 +175,13 @@ fun installedScreen(act: MainActivity): AsyncList {
                 }
             })
         }
-        if (out.isEmpty()) out.add(Entry("Belum ada addon", "Guna Pasang dari repo atau pasang zip") {})
+        if (out.isEmpty()) out.add(Entry("No addons yet", "Use Install from repository or install a zip") {})
         out
     }
     return self
 }
 
-fun reposScreen(act: MainActivity): AsyncList = AsyncList(act, "Pasang dari repo") {
+fun reposScreen(act: MainActivity): AsyncList = AsyncList(act, "Install from repository") {
     val arr = JSONArray(Py.call("list_repos"))
     val out = ArrayList<Entry>()
     for (i in 0 until arr.length()) {
@@ -194,14 +194,14 @@ fun reposScreen(act: MainActivity): AsyncList = AsyncList(act, "Pasang dari repo
 }
 
 fun repoAddonsScreen(act: MainActivity, repoId: String, repoName: String, mode: String): AsyncList =
-    AsyncList(act, if (mode == "video") "$repoName · Video" else "$repoName · Semua") {
+    AsyncList(act, if (mode == "video") "$repoName · Video" else "$repoName · All") {
         val res = JSONObject(Py.call("list_repo_addons", repoId, mode))
         val out = ArrayList<Entry>()
         if (res.has("error")) {
-            out.add(Entry("Ralat", res.getString("error")) {})
+            out.add(Entry("Error", res.getString("error")) {})
         } else {
             if (mode == "video") {
-                out.add(Entry("Papar semua jenis addon", "Termasuk skrip & repo") {
+                out.add(Entry("Show all addon types", "Including scripts & repos") {
                     act.push(repoAddonsScreen(act, repoId, repoName, "all"))
                 })
             }
@@ -226,13 +226,13 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
     val resolved = if (res.isNull("resolved")) null else res.getString("resolved")
     if (err.isNotEmpty()) {
         val last = err.trim().lines().lastOrNull() ?: err
-        out.add(Entry("Ralat addon", last) { act.overlay.showMessage("Ralat addon", err) })
+        out.add(Entry("Addon error", last) { act.overlay.showMessage("Addon error", err) })
     }
     if (resolved != null && items.length() == 0) {
-        out.add(Entry("Main", resolved.take(80)) { act.playResolved(res, "") })
+        out.add(Entry("Play", resolved.take(80)) { act.playResolved(res, "") })
     }
     if (redirect != null && items.length() == 0) {
-        out.add(Entry("Buka: " + redirect.take(60), "") { act.push(pluginScreen(act, redirect, "Addon")) })
+        out.add(Entry("Open: " + redirect.take(60), "") { act.push(pluginScreen(act, redirect, "Addons")) })
     }
     for (i in 0 until items.length()) {
         val o = items.getJSONObject(i)
@@ -250,7 +250,7 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
             }
         )
     }
-    if (out.isEmpty()) out.add(Entry("(kosong)", "Addon tidak memulangkan apa-apa") {})
+    if (out.isEmpty()) out.add(Entry("(empty)", "The addon returned nothing") {})
     return out
 }
 
@@ -265,7 +265,7 @@ fun addonSettings(act: MainActivity, id: String, name: String) {
             val arr = JSONArray(Py.call("get_settings", id))
             act.ui.post {
                 if (arr.length() == 0) {
-                    act.overlay.showMessage("Tetapan $name", "Addon ini tiada tetapan.")
+                    act.overlay.showMessage("Settings $name", "This addon has no settings.")
                     return@post
                 }
                 val cur = HashMap<String, String>()
@@ -302,10 +302,10 @@ fun addonSettings(act: MainActivity, id: String, name: String) {
                         )
                     }
                 }
-                act.overlay.showSettings("Tetapan $name", items)
+                act.overlay.showSettings("Settings $name", items)
             }
         } catch (e: Exception) {
-            act.ui.post { act.overlay.showMessage("Ralat", e.message ?: e.toString()) }
+            act.ui.post { act.overlay.showMessage("Error", e.message ?: e.toString()) }
         }
     }.start()
 }
