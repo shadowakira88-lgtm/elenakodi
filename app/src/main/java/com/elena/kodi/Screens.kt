@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.graphics.drawable.GradientDrawable
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -44,26 +45,37 @@ fun titleOf(path: String): String =
 
 // ------------------------------------------------------------------ Home
 
+fun roundClip(v: View, r: Int) {
+    v.outlineProvider = object : android.view.ViewOutlineProvider() {
+        override fun getOutline(view: View, o: android.graphics.Outline) {
+            o.setRoundRect(0, 0, view.width, view.height, r.toFloat())
+        }
+    }
+    v.clipToOutline = true
+}
+
 class PosterCard(c: Context, title: String, path: String, progress: Float, onClick: () -> Unit) : FocusRow(c) {
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(c.dp(6), c.dp(6), c.dp(6), c.dp(6))
+        setPadding(c.dp(8), c.dp(8), c.dp(8), c.dp(8))
+        focusScale = 1.07f
         val iv = ImageView(c)
         iv.scaleType = ImageView.ScaleType.CENTER_CROP
-        iv.setBackgroundColor(Color.parseColor("#33000000"))
-        addView(iv, LayoutParams(c.dp(200), c.dp(112)))
+        iv.setBackgroundColor(Color.parseColor("#33FFFFFF"))
+        roundClip(iv, c.dp(12))
+        addView(iv, LayoutParams(c.dp(210), c.dp(118)))
         val t = tv(c, title, 14f)
         t.maxLines = 2
         t.ellipsize = TextUtils.TruncateAt.END
-        t.setPadding(0, c.dp(4), 0, c.dp(2))
-        addView(t, LayoutParams(c.dp(200), WRAP))
+        t.setPadding(c.dp(2), c.dp(6), 0, c.dp(2))
+        addView(t, LayoutParams(c.dp(210), WRAP))
         if (progress > 0f) {
             val pb = ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal)
             pb.max = 1000
             pb.progress = (progress * 1000).toInt()
             pb.progressTintList = ColorStateList.valueOf(Col.ACCENT)
-            addView(pb, LayoutParams(c.dp(200), c.dp(6)))
+            addView(pb, LayoutParams(c.dp(210), c.dp(4)))
         }
         onActivate = onClick
         val bmp = Thumbs.peek(path)
@@ -78,12 +90,15 @@ class PosterCard(c: Context, title: String, path: String, progress: Float, onCli
 
 class HomeScreen(act: MainActivity) : Screen(act) {
     private val root = FrameLayout(act)
-    private val clock = tv(act, "", 22f, Col.DIM)
+    private val clock = tv(act, "", 24f, Col.TEXT, true)
     private val bannerBox = LinearLayout(act)
-    private val posterRow = LinearLayout(act)
-    private val posterLabel = tv(act, "Sambung menonton", 18f, Col.DIM, true)
+    private val rows = LinearLayout(act)
     private val menuRow = LinearLayout(act)
+    private val fanart = ImageView(act)
+    private val heroTitle = tv(act, "", 34f, Col.TEXT, true)
+    private val heroSub = tv(act, "", 15f, Col.DIM)
     private var firstMenu: View? = null
+    private var fanPath: String? = null
 
     private val tick = object : Runnable {
         override fun run() {
@@ -94,28 +109,39 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
     override val view: View get() = root
 
+    private fun pill(label: String, run: () -> Unit): FocusRow {
+        val r = FocusRow(act)
+        r.gravity = Gravity.CENTER
+        r.setPadding(act.dp(22), act.dp(9), act.dp(22), act.dp(9))
+        r.addView(tv(act, label, 20f, Col.TEXT, true))
+        r.onActivate = run
+        return r
+    }
+
     init {
         root.background = bgGradient()
+        fanart.scaleType = ImageView.ScaleType.CENTER_CROP
+        fanart.alpha = 0.55f
+        root.addView(fanart, FrameLayout.LayoutParams(MATCH, MATCH))
+        val shade = View(act)
+        shade.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#990B0D12"), Color.parseColor("#D90B0D12"), Color.parseColor("#F20B0D12"))
+        )
+        root.addView(shade, FrameLayout.LayoutParams(MATCH, MATCH))
+
         val col = LinearLayout(act)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(act.dp(44), act.dp(22), act.dp(44), act.dp(14))
+        col.setPadding(act.dp(36), act.dp(14), act.dp(36), act.dp(10))
 
+        // bar atas: logo | menu pil | jam
         val head = LinearLayout(act)
         head.gravity = Gravity.CENTER_VERTICAL
-        val titleCol = LinearLayout(act)
-        titleCol.orientation = LinearLayout.VERTICAL
-        titleCol.addView(tv(act, "ElenaKodi", 34f, Col.TEXT, true))
-        titleCol.addView(tv(act, "Pemain video & sarikata", 14f, Col.DIM))
-        head.addView(titleCol, LinearLayout.LayoutParams(0, WRAP, 1f))
-        head.addView(clock)
-        col.addView(head, LinearLayout.LayoutParams(MATCH, WRAP))
-
-        bannerBox.orientation = LinearLayout.VERTICAL
-        col.addView(bannerBox, LinearLayout.LayoutParams(MATCH, WRAP))
-
-        col.addView(View(act), LinearLayout.LayoutParams(MATCH, 0, 1f))
-
+        head.addView(tv(act, "ElenaKodi", 22f, Col.ACCENT, true), LinearLayout.LayoutParams(WRAP, WRAP).also { it.rightMargin = act.dp(22) })
         menuRow.orientation = LinearLayout.HORIZONTAL
+        menuRow.gravity = Gravity.CENTER_VERTICAL
+        menuRow.background = rounded(Color.parseColor("#26FFFFFF"), act.dp(30).toFloat())
+        menuRow.setPadding(act.dp(6), act.dp(4), act.dp(6), act.dp(4))
         val items = listOf<Pair<String, () -> Unit>>(
             Pair("Video") { act.push(FolderScreen(act)) },
             Pair("Fail") { act.push(FileBrowserScreen(act)) },
@@ -124,42 +150,71 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             Pair("Elenaku") { act.push(SettingsScreen(act)) }
         )
         for ((label, run) in items) {
-            val r = FocusRow(act)
-            r.setPadding(act.dp(22), act.dp(10), act.dp(22), act.dp(10))
-            r.addView(tv(act, label, 28f, Col.TEXT, true))
-            r.onActivate = run
-            val lp = LinearLayout.LayoutParams(WRAP, WRAP)
-            lp.rightMargin = act.dp(8)
-            menuRow.addView(r, lp)
+            val r = pill(label, run)
+            menuRow.addView(r, LinearLayout.LayoutParams(WRAP, WRAP).also { it.rightMargin = act.dp(2) })
             if (firstMenu == null) firstMenu = r
         }
-        col.addView(menuRow, LinearLayout.LayoutParams(MATCH, WRAP))
+        head.addView(menuRow, LinearLayout.LayoutParams(WRAP, WRAP))
+        head.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f))
+        head.addView(clock)
+        col.addView(head, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        posterLabel.setPadding(act.dp(14), act.dp(22), 0, act.dp(6))
-        col.addView(posterLabel)
-        val hs = HorizontalScrollView(act)
-        hs.isHorizontalScrollBarEnabled = false
-        posterRow.orientation = LinearLayout.HORIZONTAL
-        hs.addView(posterRow)
-        col.addView(hs, LinearLayout.LayoutParams(MATCH, WRAP))
+        bannerBox.orientation = LinearLayout.VERTICAL
+        col.addView(bannerBox, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        col.addView(View(act), LinearLayout.LayoutParams(MATCH, 0, 1f))
-        col.addView(
-            tv(act, "D-pad: gerak   A: pilih   B: kembali   Elenaku → VR Mode / Tetapan / Kemas kini", 13f, Col.DIM),
-            LinearLayout.LayoutParams(WRAP, WRAP)
-        )
+        // hero
+        val hero = LinearLayout(act)
+        hero.orientation = LinearLayout.VERTICAL
+        hero.setPadding(act.dp(8), act.dp(22), act.dp(8), act.dp(6))
+        heroTitle.maxLines = 2
+        heroTitle.ellipsize = TextUtils.TruncateAt.END
+        hero.addView(heroTitle)
+        hero.addView(heroSub)
+        col.addView(hero, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        // widget
+        rows.orientation = LinearLayout.VERTICAL
+        col.addView(rows, LinearLayout.LayoutParams(MATCH, WRAP))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     private fun banner(text: String, run: () -> Unit): FocusRow {
         val r = FocusRow(act)
         r.addView(tv(act, text, 16f, Col.TEXT, true))
-        r.background = rounded(Color.parseColor("#33FFB300"), act.dp(6).toFloat())
+        r.background = rounded(Color.parseColor("#33FFB300"), act.dp(14).toFloat())
         r.onActivate = run
         val lp = LinearLayout.LayoutParams(MATCH, WRAP)
-        lp.topMargin = act.dp(6)
+        lp.topMargin = act.dp(8)
         r.layoutParams = lp
         return r
+    }
+
+    private fun widget(label: String, cards: List<PosterCard>) {
+        if (cards.isEmpty()) return
+        val t = tv(act, label, 17f, Col.DIM, true)
+        t.setPadding(act.dp(10), act.dp(6), 0, act.dp(0))
+        rows.addView(t)
+        val hs = HorizontalScrollView(act)
+        hs.isHorizontalScrollBarEnabled = false
+        val row = LinearLayout(act)
+        row.orientation = LinearLayout.HORIZONTAL
+        for (c in cards) row.addView(c)
+        hs.addView(row)
+        rows.addView(hs, LinearLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun setFanart(path: String?, title: String, sub: String) {
+        heroTitle.text = title
+        heroSub.text = sub
+        if (path == null || path == fanPath) return
+        fanPath = path
+        val bmp = Thumbs.peek(path)
+        if (bmp != null) {
+            fanart.setImageBitmap(bmp)
+        } else {
+            fanart.setImageDrawable(null)
+            Thumbs.load(path, { fanPath == path }) { b -> if (b != null && fanPath == path) fanart.setImageBitmap(b) }
+        }
     }
 
     private fun refresh() {
@@ -170,12 +225,25 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         Updater.latest?.let { u ->
             bannerBox.addView(banner("Kemas kini ${u.tag} tersedia — tekan untuk pasang") { act.offerUpdate(u) })
         }
-        posterRow.removeAllViews()
+        rows.removeAllViews()
         val rec = History.recent(12).filter { it.path.startsWith("http") || File(it.path).exists() }
-        posterLabel.visibility = if (rec.isEmpty()) View.GONE else View.VISIBLE
-        for (e in rec) {
+        val cont = rec.map { e ->
             val prog = if (e.dur > 0) e.pos.toFloat() / e.dur else 0f
-            posterRow.addView(PosterCard(act, titleOf(e.path), e.path, prog) { act.playPaths(listOf(e.path), 0) })
+            PosterCard(act, titleOf(e.path), e.path, prog) { act.playPaths(listOf(e.path), 0) }
+        }
+        widget("Sambung menonton", cont)
+        val recentPaths = rec.map { it.path }.toSet()
+        val fresh = Library.items.sortedByDescending { it.modified }.filter { it.path !in recentPaths }.take(12)
+        widget("Terbaru ditambah", fresh.map { v ->
+            PosterCard(act, titleOf(v.path), v.path, 0f) { act.playPaths(listOf(v.path), 0) }
+        })
+        val top = rec.firstOrNull()
+        if (top != null) {
+            setFanart(top.path, titleOf(top.path), "Teruskan menonton")
+        } else if (fresh.isNotEmpty()) {
+            setFanart(fresh[0].path, titleOf(fresh[0].path), "Terbaru ditambah")
+        } else {
+            setFanart(null, "Selamat datang, abang", "Pasang addon atau imbas video untuk mula")
         }
     }
 
@@ -183,7 +251,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         act.ui.removeCallbacks(tick)
         tick.run()
         refresh()
-        act.ensureScan()
+        act.ensureScan { refresh() }
         if (Prefs.autoUpdate && !act.updateChecked) {
             act.updateChecked = true
             act.checkUpdate(false) { refresh() }
@@ -212,6 +280,7 @@ class EntryCell(c: Context) : LinearLayout(c) {
         setPadding(c.dp(12), c.dp(7), c.dp(14), c.dp(7))
         iv.scaleType = ImageView.ScaleType.CENTER_CROP
         iv.setBackgroundColor(Color.parseColor("#33000000"))
+        roundClip(iv, c.dp(10))
         val ivLp = LayoutParams(c.dp(118), c.dp(66))
         ivLp.rightMargin = c.dp(12)
         addView(iv, ivLp)

@@ -25,13 +25,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 object Col {
-    val BG_TOP = Color.parseColor("#0A1018")
-    val BG_BOTTOM = Color.parseColor("#1A2B3F")
-    val ACCENT = Color.parseColor("#12B2E7")
-    val ACCENT_DARK = Color.parseColor("#0E6E96")
+    val BG_TOP = Color.parseColor("#0B0D12")
+    val BG_BOTTOM = Color.parseColor("#1B2030")
+    val ACCENT = Color.parseColor("#5AA2FF")
+    val ACCENT_DARK = Color.parseColor("#3C6FD1")
     val TEXT = Color.parseColor("#E8EEF4")
     val DIM = Color.parseColor("#8FA3B5")
-    val CARD = Color.parseColor("#F2121C28")
+    val CARD = Color.parseColor("#F2161A26")
     val SCRIM = Color.parseColor("#B3000000")
 }
 
@@ -62,8 +62,10 @@ fun bgGradient(): GradientDrawable =
 
 fun focusBg(c: Context): Drawable {
     fun hl(): Drawable {
-        val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Col.ACCENT, Col.ACCENT_DARK))
-        g.cornerRadius = c.dp(6).toFloat()
+        val g = GradientDrawable()
+        g.setColor(Color.parseColor("#33FFFFFF"))
+        g.cornerRadius = c.dp(14).toFloat()
+        g.setStroke(c.dp(2), Color.parseColor("#B3FFFFFF"))
         return g
     }
     val s = StateListDrawable()
@@ -101,6 +103,16 @@ open class FocusRow(c: Context) : LinearLayout(c) {
         setPadding(c.dp(14), c.dp(9), c.dp(14), c.dp(9))
         background = focusBg(c)
         setOnClickListener { onActivate?.invoke() }
+    }
+
+    var focusScale = 1f
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (focusScale != 1f) {
+            val t = if (gainFocus) focusScale else 1f
+            animate().scaleX(t).scaleY(t).setDuration(140).start()
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
