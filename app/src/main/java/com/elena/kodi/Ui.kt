@@ -25,14 +25,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 object Col {
-    val BG_TOP = Color.parseColor("#0B0D12")
-    val BG_BOTTOM = Color.parseColor("#1B2030")
-    val ACCENT = Color.parseColor("#5AA2FF")
-    val ACCENT_DARK = Color.parseColor("#3C6FD1")
+    val BG_TOP = Color.parseColor("#000000")
+    val BG_BOTTOM = Color.parseColor("#000000")
+    val ACCENT = Color.parseColor("#6FA8DC")
+    val ACCENT_DARK = Color.parseColor("#4A7FB0")
     val TEXT = Color.parseColor("#E8EEF4")
     val DIM = Color.parseColor("#8FA3B5")
-    val CARD = Color.parseColor("#F2161A26")
-    val SCRIM = Color.parseColor("#B3000000")
+    val CARD = Color.parseColor("#F20B0F16")
+    val SCRIM = Color.parseColor("#D9000000")
 }
 
 const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
@@ -63,9 +63,9 @@ fun bgGradient(): GradientDrawable =
 fun focusBg(c: Context): Drawable {
     fun hl(): Drawable {
         val g = GradientDrawable()
-        g.setColor(Color.parseColor("#33FFFFFF"))
-        g.cornerRadius = c.dp(14).toFloat()
-        g.setStroke(c.dp(2), Color.parseColor("#B3FFFFFF"))
+        g.setColor(Color.parseColor("#FF121822"))
+        g.cornerRadius = c.dp(12).toFloat()
+        g.setStroke(c.dp(2), Col.ACCENT)
         return g
     }
     val s = StateListDrawable()
@@ -97,7 +97,7 @@ open class FocusRow(c: Context) : LinearLayout(c) {
 
     init {
         orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+        gravity = Gravity.CENTER
         isFocusable = true
         isClickable = true
         setPadding(c.dp(14), c.dp(9), c.dp(14), c.dp(9))
@@ -231,6 +231,7 @@ class SettingRow(c: Context, val item: SettingItem) : FocusRow(c) {
     var onChanged: (() -> Unit)? = null
 
     init {
+        gravity = Gravity.CENTER_VERTICAL
         val t = tv(c, item.title, 17f)
         addView(t, LayoutParams(0, WRAP, 1f))
         valueTv.gravity = Gravity.END
@@ -307,11 +308,12 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         bg.setOnClickListener { dismiss() }
         val card = LinearLayout(ctx)
         card.orientation = LinearLayout.VERTICAL
-        card.background = rounded(Col.CARD, ctx.dp(10).toFloat(), Col.ACCENT, ctx.dp(1))
+        card.background = rounded(Col.CARD, ctx.dp(16).toFloat(), Col.ACCENT, ctx.dp(2))
         card.setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(14))
         card.isClickable = true
-        val t = tv(ctx, title, 20f, Col.ACCENT, true)
-        t.setPadding(ctx.dp(6), 0, 0, ctx.dp(8))
+        val t = tv(ctx, title, 20f, Col.TEXT, true)
+        t.gravity = Gravity.CENTER_HORIZONTAL
+        t.setPadding(0, 0, 0, ctx.dp(10))
         card.addView(t)
         card.addView(body)
         bg.addView(card, FrameLayout.LayoutParams(ctx.dp(420), WRAP, Gravity.CENTER))
@@ -330,7 +332,7 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         val rows = ArrayList<FocusRow>()
         labels.forEachIndexed { i, l ->
             val r = FocusRow(ctx)
-            r.addView(tv(ctx, (if (i == selected) "●  " else "     ") + l, 17f))
+            r.addView(tv(ctx, (if (i == selected) "●  " else "") + l, 18f, if (i == selected) Col.ACCENT else Col.TEXT))
             r.onActivate = {
                 cancelCb = null
                 dismiss()

@@ -146,7 +146,7 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun touchBtn(label: String, run: () -> Unit): TextView {
         val t = tv(this, label, 15f, Col.TEXT, true)
         t.setPadding(dp(14), dp(7), dp(14), dp(7))
-        t.background = rounded(Color.parseColor("#55FFFFFF"), dp(6).toFloat())
+        t.background = rounded(Color.parseColor("#F20B0F16"), dp(10).toFloat(), Col.ACCENT, dp(2))
         t.isClickable = true
         t.isFocusable = false
         t.setOnClickListener {
@@ -237,7 +237,7 @@ class PlayerActivity : Activity(), Player.Listener {
         bottomBar = bottom
 
         msgTv = tv(this, "", 18f, Col.TEXT, true)
-        msgTv.background = rounded(Color.parseColor("#CC000000"), dp(8).toFloat())
+        msgTv.background = rounded(Color.parseColor("#F20B0F16"), dp(10).toFloat(), Col.ACCENT, dp(2))
         msgTv.setPadding(dp(16), dp(8), dp(16), dp(8))
         msgTv.visibility = View.GONE
         val mlp = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL)

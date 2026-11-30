@@ -90,131 +90,157 @@ class PosterCard(c: Context, title: String, path: String, progress: Float, onCli
 
 class HomeScreen(act: MainActivity) : Screen(act) {
     private val root = FrameLayout(act)
-    private val clock = tv(act, "", 24f, Col.TEXT, true)
     private val bannerBox = LinearLayout(act)
-    private val rows = LinearLayout(act)
     private val menuRow = LinearLayout(act)
-    private val fanart = ImageView(act)
-    private val heroTitle = tv(act, "", 34f, Col.TEXT, true)
-    private val heroSub = tv(act, "", 15f, Col.DIM)
+    private val subBox = LinearLayout(act)
+    private val subScroll = ScrollView(act)
+    private val status = tv(act, "", 20f, Col.TEXT)
+    private val menuViews = ArrayList<FocusRow>()
+    private var curMenu = -1
     private var firstMenu: View? = null
-    private var fanPath: String? = null
-
-    private val tick = object : Runnable {
-        override fun run() {
-            clock.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            act.ui.postDelayed(this, 20000)
-        }
-    }
+    private val labels = listOf("Sejarah", "Terbaru", "Pustaka", "Layari", "Addon", "Elenaku")
 
     override val view: View get() = root
 
-    private fun pill(label: String, run: () -> Unit): FocusRow {
-        val r = FocusRow(act)
-        r.gravity = Gravity.CENTER
-        r.setPadding(act.dp(22), act.dp(9), act.dp(22), act.dp(9))
-        r.addView(tv(act, label, 20f, Col.TEXT, true))
-        r.onActivate = run
-        return r
-    }
-
     init {
-        root.background = bgGradient()
-        fanart.scaleType = ImageView.ScaleType.CENTER_CROP
-        fanart.alpha = 0.55f
-        root.addView(fanart, FrameLayout.LayoutParams(MATCH, MATCH))
-        val shade = View(act)
-        shade.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.parseColor("#990B0D12"), Color.parseColor("#D90B0D12"), Color.parseColor("#F20B0D12"))
-        )
-        root.addView(shade, FrameLayout.LayoutParams(MATCH, MATCH))
-
+        root.setBackgroundColor(Color.BLACK)
         val col = LinearLayout(act)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(act.dp(36), act.dp(14), act.dp(36), act.dp(10))
+        col.setPadding(act.dp(30), act.dp(10), act.dp(30), act.dp(8))
 
-        // bar atas: logo | menu pil | jam
-        val head = LinearLayout(act)
-        head.gravity = Gravity.CENTER_VERTICAL
-        head.addView(tv(act, "ElenaKodi", 22f, Col.ACCENT, true), LinearLayout.LayoutParams(WRAP, WRAP).also { it.rightMargin = act.dp(22) })
-        menuRow.orientation = LinearLayout.HORIZONTAL
-        menuRow.gravity = Gravity.CENTER_VERTICAL
-        menuRow.background = rounded(Color.parseColor("#26FFFFFF"), act.dp(30).toFloat())
-        menuRow.setPadding(act.dp(6), act.dp(4), act.dp(6), act.dp(4))
-        val items = listOf<Pair<String, () -> Unit>>(
-            Pair("Video") { act.push(FolderScreen(act)) },
-            Pair("Fail") { act.push(FileBrowserScreen(act)) },
-            Pair("Terkini") { act.push(recentScreen(act)) },
-            Pair("Addon") { act.push(addonsHome(act)) },
-            Pair("Elenaku") { act.push(SettingsScreen(act)) }
-        )
-        for ((label, run) in items) {
-            val r = pill(label, run)
-            menuRow.addView(r, LinearLayout.LayoutParams(WRAP, WRAP).also { it.rightMargin = act.dp(2) })
-            if (firstMenu == null) firstMenu = r
-        }
-        head.addView(menuRow, LinearLayout.LayoutParams(WRAP, WRAP))
-        head.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f))
-        head.addView(clock)
-        col.addView(head, LinearLayout.LayoutParams(MATCH, WRAP))
+        // logo tengah
+        val logo = ImageView(act)
+        logo.setImageResource(R.mipmap.ic_launcher)
+        roundClip(logo, act.dp(24))
+        col.addView(logo, LinearLayout.LayoutParams(act.dp(96), act.dp(96)).also {
+            it.gravity = Gravity.CENTER_HORIZONTAL
+            it.topMargin = act.dp(14)
+        })
 
         bannerBox.orientation = LinearLayout.VERTICAL
+        bannerBox.gravity = Gravity.CENTER_HORIZONTAL
         col.addView(bannerBox, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        // hero
-        val hero = LinearLayout(act)
-        hero.orientation = LinearLayout.VERTICAL
-        hero.setPadding(act.dp(8), act.dp(22), act.dp(8), act.dp(6))
-        heroTitle.maxLines = 2
-        heroTitle.ellipsize = TextUtils.TruncateAt.END
-        hero.addView(heroTitle)
-        hero.addView(heroSub)
-        col.addView(hero, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        // menu utama: label dibahagi rata
+        menuRow.orientation = LinearLayout.HORIZONTAL
+        menuRow.setPadding(0, act.dp(14), 0, act.dp(8))
+        labels.forEachIndexed { i, label ->
+            val r = FocusRow(act)
+            r.id = View.generateViewId()
+            r.setPadding(act.dp(8), act.dp(8), act.dp(8), act.dp(8))
+            val t = tv(act, label, 24f, Col.TEXT, false)
+            t.gravity = Gravity.CENTER
+            r.addView(t)
+            r.setOnFocusChangeListener { _, has -> if (has) showSub(i) }
+            r.onActivate = { subRows().firstOrNull()?.requestFocus() }
+            menuViews.add(r)
+            menuRow.addView(r, LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginStart = act.dp(3); it.marginEnd = act.dp(3) })
+        }
+        firstMenu = menuViews.firstOrNull()
+        col.addView(menuRow, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        // widget
-        rows.orientation = LinearLayout.VERTICAL
-        col.addView(rows, LinearLayout.LayoutParams(MATCH, WRAP))
+        // submenu: teks tengah, malap
+        subBox.orientation = LinearLayout.VERTICAL
+        subBox.gravity = Gravity.CENTER_HORIZONTAL
+        subScroll.isVerticalScrollBarEnabled = false
+        subScroll.addView(subBox, FrameLayout.LayoutParams(MATCH, WRAP))
+        col.addView(subScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        // tindakan kanan atas
+        val upd = FocusRow(act)
+        upd.addView(tv(act, "↻  Imbas semula", 20f, Col.DIM))
+        upd.onActivate = { act.ensureScan(true) { refresh() } }
+        root.addView(upd, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).also {
+            it.topMargin = act.dp(8)
+            it.rightMargin = act.dp(20)
+        })
+
+        // pil status ala toast
+        status.setPadding(act.dp(22), act.dp(8), act.dp(22), act.dp(8))
+        status.background = rounded(Color.parseColor("#F20B0F16"), act.dp(10).toFloat(), Col.ACCENT, act.dp(2))
+        status.visibility = View.GONE
+        root.addView(status, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).also {
+            it.topMargin = act.dp(14)
+        })
+    }
+
+    private fun subRows(): List<FocusRow> = (0 until subBox.childCount).mapNotNull { subBox.getChildAt(it) as? FocusRow }
+
+    private fun sub(label: String, run: () -> Unit) {
+        val r = FocusRow(act)
+        r.id = View.generateViewId()
+        r.setPadding(act.dp(40), act.dp(7), act.dp(40), act.dp(7))
+        val t = tv(act, label, 20f, Col.DIM)
+        t.maxLines = 1
+        t.ellipsize = TextUtils.TruncateAt.END
+        t.gravity = Gravity.CENTER
+        r.addView(t)
+        r.setOnFocusChangeListener { _, has -> t.setTextColor(if (has) Col.TEXT else Col.DIM) }
+        r.onActivate = run
+        subBox.addView(r, LinearLayout.LayoutParams(WRAP, WRAP))
+    }
+
+    private fun showSub(i: Int) {
+        curMenu = i
+        subBox.removeAllViews()
+        when (i) {
+            0 -> {
+                val rec = History.recent(15).filter { it.path.startsWith("http") || File(it.path).exists() }
+                val paths = rec.map { it.path }
+                if (rec.isEmpty()) sub("(belum ada sejarah)") {}
+                rec.forEachIndexed { k, e -> sub(titleOf(e.path)) { act.playPaths(paths, k) } }
+                if (rec.isNotEmpty()) sub("Semua sejarah →") { act.push(recentScreen(act)) }
+            }
+            1 -> {
+                val fresh = Library.items.sortedByDescending { it.modified }.take(15)
+                val paths = fresh.map { it.path }
+                if (fresh.isEmpty()) sub(if (act.hasAccess()) "(belum ada video)" else "Beri akses fail") { if (!act.hasAccess()) act.requestAccess() }
+                fresh.forEachIndexed { k, v -> sub(v.name.substringBeforeLast('.')) { act.playPaths(paths, k) } }
+            }
+            2 -> {
+                sub("Semua folder →") { act.push(FolderScreen(act)) }
+                val groups = Library.items.groupBy { File(it.path).parent ?: "/" }
+                    .entries.sortedBy { File(it.key).name.lowercase() }
+                for ((dir, vids) in groups.take(40)) {
+                    val nm = File(dir).name.ifEmpty { dir }
+                    sub("$nm  (${vids.size})") {
+                        act.push(videoListScreen(act, nm, vids.sortedBy { it.name.lowercase() }))
+                    }
+                }
+            }
+            3 -> {
+                sub("Pelayar fail") { act.push(FileBrowserScreen(act)) }
+                sub("Buka URL / pautan strim") { act.promptUrl() }
+            }
+            4 -> {
+                sub("Addon saya") { act.push(installedScreen(act)) }
+                sub("Pasang dari repo") { act.push(reposScreen(act)) }
+                sub("Tambah repo / pasang zip (URL)") {
+                    act.promptText("URL zip repo / addon", "https://") { u -> act.installZip(u) }
+                }
+            }
+            else -> {
+                val cats = listOf("VR Mode", "Video & Sarikata", "Kawalan Gamepad", "Sistem")
+                cats.forEachIndexed { k, n -> sub(n) { act.push(SettingsScreen(act, k)) } }
+            }
+        }
+        val rows = subRows()
+        val me = menuViews[i]
+        for (r in rows) r.nextFocusUpId = me.id
+        rows.firstOrNull()?.let { me.nextFocusDownId = it.id }
+        subScroll.scrollTo(0, 0)
     }
 
     private fun banner(text: String, run: () -> Unit): FocusRow {
         val r = FocusRow(act)
         r.addView(tv(act, text, 16f, Col.TEXT, true))
-        r.background = rounded(Color.parseColor("#33FFB300"), act.dp(14).toFloat())
+        r.background = rounded(Color.parseColor("#33FFB300"), act.dp(12).toFloat())
         r.onActivate = run
-        val lp = LinearLayout.LayoutParams(MATCH, WRAP)
-        lp.topMargin = act.dp(8)
+        val lp = LinearLayout.LayoutParams(WRAP, WRAP)
+        lp.topMargin = act.dp(6)
         r.layoutParams = lp
         return r
-    }
-
-    private fun widget(label: String, cards: List<PosterCard>) {
-        if (cards.isEmpty()) return
-        val t = tv(act, label, 17f, Col.DIM, true)
-        t.setPadding(act.dp(10), act.dp(6), 0, act.dp(0))
-        rows.addView(t)
-        val hs = HorizontalScrollView(act)
-        hs.isHorizontalScrollBarEnabled = false
-        val row = LinearLayout(act)
-        row.orientation = LinearLayout.HORIZONTAL
-        for (c in cards) row.addView(c)
-        hs.addView(row)
-        rows.addView(hs, LinearLayout.LayoutParams(MATCH, WRAP))
-    }
-
-    private fun setFanart(path: String?, title: String, sub: String) {
-        heroTitle.text = title
-        heroSub.text = sub
-        if (path == null || path == fanPath) return
-        fanPath = path
-        val bmp = Thumbs.peek(path)
-        if (bmp != null) {
-            fanart.setImageBitmap(bmp)
-        } else {
-            fanart.setImageDrawable(null)
-            Thumbs.load(path, { fanPath == path }) { b -> if (b != null && fanPath == path) fanart.setImageBitmap(b) }
-        }
     }
 
     private fun refresh() {
@@ -225,42 +251,32 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         Updater.latest?.let { u ->
             bannerBox.addView(banner("Kemas kini ${u.tag} tersedia — tekan untuk pasang") { act.offerUpdate(u) })
         }
-        rows.removeAllViews()
-        val rec = History.recent(12).filter { it.path.startsWith("http") || File(it.path).exists() }
-        val cont = rec.map { e ->
-            val prog = if (e.dur > 0) e.pos.toFloat() / e.dur else 0f
-            PosterCard(act, titleOf(e.path), e.path, prog) { act.playPaths(listOf(e.path), 0) }
-        }
-        widget("Sambung menonton", cont)
-        val recentPaths = rec.map { it.path }.toSet()
-        val fresh = Library.items.sortedByDescending { it.modified }.filter { it.path !in recentPaths }.take(12)
-        widget("Terbaru ditambah", fresh.map { v ->
-            PosterCard(act, titleOf(v.path), v.path, 0f) { act.playPaths(listOf(v.path), 0) }
-        })
-        val top = rec.firstOrNull()
-        if (top != null) {
-            setFanart(top.path, titleOf(top.path), "Teruskan menonton")
-        } else if (fresh.isNotEmpty()) {
-            setFanart(fresh[0].path, titleOf(fresh[0].path), "Terbaru ditambah")
-        } else {
-            setFanart(null, "Selamat datang, abang", "Pasang addon atau imbas video untuk mula")
+        if (curMenu in 0..5) {
+            val had = subBox.hasFocus()
+            val keep = subRows().indexOfFirst { it.hasFocus() }
+            showSub(curMenu)
+            if (had) subRows().getOrNull(keep.coerceAtLeast(0))?.requestFocus()
         }
     }
 
     override fun onShow() {
-        act.ui.removeCallbacks(tick)
-        tick.run()
+        if (curMenu < 0) showSub(0) else showSub(curMenu)
         refresh()
-        act.ensureScan { refresh() }
+        if (hasAccessAndNotScanned()) {
+            status.text = "Mengimbas perpustakaan…"
+            status.visibility = View.VISIBLE
+        }
+        act.ensureScan {
+            status.visibility = View.GONE
+            refresh()
+        }
         if (Prefs.autoUpdate && !act.updateChecked) {
             act.updateChecked = true
             act.checkUpdate(false) { refresh() }
         }
     }
 
-    override fun onHide() {
-        act.ui.removeCallbacks(tick)
-    }
+    private fun hasAccessAndNotScanned() = act.hasAccess() && !Library.scanned
 
     override fun focusTarget(): View? = firstMenu
 }
@@ -311,6 +327,9 @@ class EntryCell(c: Context) : LinearLayout(c) {
             pb.visibility = View.GONE
         }
         val th = e.thumb
+        val g = if (th == null) Gravity.CENTER_HORIZONTAL else Gravity.START
+        t1.gravity = g
+        t2.gravity = g
         if (th != null) {
             iv.visibility = View.VISIBLE
             iv.tag = th
@@ -351,8 +370,11 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         root.background = bgGradient()
         val col = LinearLayout(act)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(act.dp(44), act.dp(18), act.dp(44), act.dp(10))
-        col.addView(tv(act, title, 28f, Col.TEXT, true))
+        col.setPadding(act.dp(110), act.dp(18), act.dp(110), act.dp(10))
+        val tt = tv(act, title, 28f, Col.TEXT, true)
+        tt.gravity = Gravity.CENTER_HORIZONTAL
+        col.addView(tt, LinearLayout.LayoutParams(MATCH, WRAP))
+        subTv.gravity = Gravity.CENTER_HORIZONTAL
         subTv.maxLines = 1
         subTv.ellipsize = TextUtils.TruncateAt.MIDDLE
         subTv.setPadding(0, 0, 0, act.dp(8))
@@ -501,7 +523,7 @@ class FileBrowserScreen(act: MainActivity) : ListScreen(act, "Fail", { emptyList
 
 // ------------------------------------------------------------------ Elenaku (tetapan)
 
-class SettingsScreen(act: MainActivity) : Screen(act) {
+class SettingsScreen(act: MainActivity, private val startCat: Int = 0) : Screen(act) {
     private val root = FrameLayout(act)
     private val left = LinearLayout(act)
     private val rightBox = FrameLayout(act)
@@ -516,35 +538,26 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         root.background = bgGradient()
         val col = LinearLayout(act)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(act.dp(44), act.dp(18), act.dp(44), act.dp(10))
-        col.addView(tv(act, "Elenaku", 30f, Col.TEXT, true))
-        val sub = tv(act, "Tetapan", 14f, Col.DIM)
-        sub.setPadding(0, 0, 0, act.dp(10))
-        col.addView(sub)
+        col.setPadding(act.dp(60), act.dp(18), act.dp(60), act.dp(10))
+        val h1 = tv(act, "Elenaku", 30f, Col.TEXT, true)
+        h1.gravity = Gravity.CENTER_HORIZONTAL
+        col.addView(h1, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val body = LinearLayout(act)
-        body.orientation = LinearLayout.HORIZONTAL
-        left.orientation = LinearLayout.VERTICAL
+        body.orientation = LinearLayout.VERTICAL
+        left.orientation = LinearLayout.HORIZONTAL
+        left.setPadding(0, act.dp(10), 0, act.dp(8))
         cats.forEachIndexed { i, name ->
             val r = FocusRow(act)
-            r.addView(tv(act, name, 20f, Col.TEXT, true))
+            r.addView(tv(act, name, 21f, Col.TEXT, false))
             r.setOnFocusChangeListener { _, has -> if (has) showCat(i) }
-            r.onSide = { d ->
-                if (d > 0) {
-                    curList?.focusFirst()
-                    true
-                } else {
-                    false
-                }
-            }
             r.onActivate = { curList?.focusFirst() }
             catRows.add(r)
-            left.addView(r, LinearLayout.LayoutParams(MATCH, WRAP))
+            left.addView(r, LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginStart = act.dp(3); it.marginEnd = act.dp(3) })
         }
-        body.addView(left, LinearLayout.LayoutParams(act.dp(250), MATCH))
-        val rb = LinearLayout.LayoutParams(0, MATCH, 1f)
-        rb.leftMargin = act.dp(14)
-        rightBox.background = rounded(Color.parseColor("#33000000"), act.dp(8).toFloat())
+        body.addView(left, LinearLayout.LayoutParams(MATCH, WRAP))
+        val rb = LinearLayout.LayoutParams(MATCH, 0, 1f)
+        rightBox.background = rounded(Color.parseColor("#0FFFFFFF"), act.dp(14).toFloat())
         rightBox.setPadding(act.dp(10), act.dp(8), act.dp(10), act.dp(8))
         body.addView(rightBox, rb)
         col.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
@@ -553,7 +566,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             LinearLayout.LayoutParams(WRAP, WRAP)
         )
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
-        showCat(0)
+        showCat(startCat)
     }
 
     private fun showCat(i: Int) {
@@ -568,7 +581,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         rightBox.addView(sc, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
-    override fun focusTarget(): View? = catRows.firstOrNull()
+    override fun focusTarget(): View? = catRows.getOrNull(startCat) ?: catRows.firstOrNull()
 
     override fun onBack(): Boolean {
         if (curList != null && curList!!.hasFocus()) {
