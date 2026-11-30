@@ -1,0 +1,359 @@
+package com.elena.kodi
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.os.Build
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.TextView
+
+object Col {
+    val BG_TOP = Color.parseColor("#0A1018")
+    val BG_BOTTOM = Color.parseColor("#1A2B3F")
+    val ACCENT = Color.parseColor("#12B2E7")
+    val ACCENT_DARK = Color.parseColor("#0E6E96")
+    val TEXT = Color.parseColor("#E8EEF4")
+    val DIM = Color.parseColor("#8FA3B5")
+    val CARD = Color.parseColor("#F2121C28")
+    val SCRIM = Color.parseColor("#B3000000")
+}
+
+const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+fun tv(c: Context, t: String, sp: Float = 16f, color: Int = Col.TEXT, bold: Boolean = false): TextView {
+    val v = TextView(c)
+    v.text = t
+    v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+    v.setTextColor(color)
+    if (bold) v.typeface = Typeface.DEFAULT_BOLD
+    return v
+}
+
+fun rounded(color: Int, radius: Float, stroke: Int = 0, strokeW: Int = 0): GradientDrawable {
+    val g = GradientDrawable()
+    g.setColor(color)
+    g.cornerRadius = radius
+    if (strokeW > 0) g.setStroke(strokeW, stroke)
+    return g
+}
+
+fun bgGradient(): GradientDrawable =
+    GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Col.BG_TOP, Col.BG_BOTTOM))
+
+fun focusBg(c: Context): Drawable {
+    fun hl(): Drawable {
+        val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Col.ACCENT, Col.ACCENT_DARK))
+        g.cornerRadius = c.dp(6).toFloat()
+        return g
+    }
+    val s = StateListDrawable()
+    s.addState(intArrayOf(android.R.attr.state_focused), hl())
+    s.addState(intArrayOf(android.R.attr.state_pressed), hl())
+    s.addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+    return s
+}
+
+@Suppress("DEPRECATION")
+fun goImmersive(a: Activity) {
+    a.window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        or View.SYSTEM_UI_FLAG_FULLSCREEN
+        or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+    if (Build.VERSION.SDK_INT >= 28) {
+        val lp = a.window.attributes
+        lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        a.window.attributes = lp
+    }
+}
+
+/** Baris yang boleh difokus (D-pad / gamepad). Butang A / Enter / Center = pilih. */
+open class FocusRow(c: Context) : LinearLayout(c) {
+    var onActivate: (() -> Unit)? = null
+    var onSide: ((Int) -> Boolean)? = null
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        isFocusable = true
+        isClickable = true
+        setPadding(c.dp(14), c.dp(9), c.dp(14), c.dp(9))
+        background = focusBg(c)
+        setOnClickListener { onActivate?.invoke() }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if ((event?.repeatCount ?: 0) == 0) performClick()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (onSide?.invoke(-1) == true) return true
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (onSide?.invoke(1) == true) return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+}
+
+/** ListView ala Kodi: pilihan terserlah dengan warna biru. */
+class KodiList(c: Context) : ListView(c) {
+    init {
+        divider = null
+        dividerHeight = 0
+        selector = focusBg(c)
+        isFocusable = true
+        cacheColorHint = 0
+        overScrollMode = OVER_SCROLL_NEVER
+        isVerticalScrollBarEnabled = false
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A && (event?.repeatCount ?: 0) == 0) {
+            val p = selectedItemPosition
+            val v = selectedView
+            if (p >= 0 && v != null) {
+                performItemClick(v, p, adapter.getItemId(p))
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+}
+
+class MaxHeightScroll(c: Context, private val maxH: Int) : ScrollView(c) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+    }
+}
+
+class SeekBarView(c: Context) : View(c) {
+    var progress: Float = 0f
+        set(v) {
+            field = v.coerceIn(0f, 1f)
+            invalidate()
+        }
+    var onSeek: ((Float) -> Unit)? = null
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        val h = height.toFloat()
+        val w = width.toFloat()
+        val th = context.dp(4).toFloat()
+        val cy = h / 2f
+        p.color = Color.parseColor("#55FFFFFF")
+        canvas.drawRoundRect(0f, cy - th / 2, w, cy + th / 2, th, th, p)
+        p.color = Col.ACCENT
+        canvas.drawRoundRect(0f, cy - th / 2, w * progress, cy + th / 2, th, th, p)
+        canvas.drawCircle(w * progress, cy, context.dp(7).toFloat(), p)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                progress = e.x / width.coerceAtLeast(1)
+            }
+            MotionEvent.ACTION_UP -> onSeek?.invoke(progress)
+        }
+        return true
+    }
+}
+
+// ---------------------------------------------------------------- tetapan
+
+class SettingItem(
+    val title: String,
+    val value: () -> String,
+    val change: (Int) -> Unit,
+    val focusable: Boolean = true
+)
+
+fun toggleItem(title: String, get: () -> Boolean, set: (Boolean) -> Unit) =
+    SettingItem(title, { if (get()) "Hidup" else "Mati" }, { set(!get()) })
+
+fun choiceItem(title: String, options: List<String>, get: () -> Int, set: (Int) -> Unit) =
+    SettingItem(title, { options.getOrElse(get()) { "?" } }, { d ->
+        val n = options.size
+        set(((get() + (if (d == 0) 1 else d)) % n + n) % n)
+    })
+
+fun numberItem(
+    title: String, min: Int, max: Int, step: Int, unit: String,
+    get: () -> Int, set: (Int) -> Unit
+) = SettingItem(title, { "${get()}$unit" }, { d ->
+    var n = get() + (if (d == 0) step else d * step)
+    if (n > max) n = if (d == 0) min else max
+    if (n < min) n = min
+    set(n)
+})
+
+fun actionItem(title: String, value: () -> String = { "" }, run: () -> Unit) =
+    SettingItem(title, value, { d -> if (d == 0) run() })
+
+fun infoItem(title: String, value: String) = SettingItem(title, { value }, {}, focusable = false)
+
+class SettingRow(c: Context, val item: SettingItem) : FocusRow(c) {
+    private val valueTv = tv(c, "", 17f, Col.ACCENT, true)
+    var onChanged: (() -> Unit)? = null
+
+    init {
+        val t = tv(c, item.title, 17f)
+        addView(t, LayoutParams(0, WRAP, 1f))
+        valueTv.gravity = Gravity.END
+        valueTv.maxLines = 1
+        valueTv.ellipsize = TextUtils.TruncateAt.END
+        addView(valueTv, LayoutParams(WRAP, WRAP))
+        isFocusable = item.focusable
+        isClickable = item.focusable
+        onActivate = {
+            item.change(0)
+            onChanged?.invoke()
+        }
+        onSide = { d ->
+            if (item.focusable) {
+                item.change(d)
+                onChanged?.invoke()
+            }
+            true
+        }
+        refresh()
+    }
+
+    fun refresh() {
+        valueTv.text = item.value()
+    }
+}
+
+class SettingsList(c: Context, items: List<SettingItem>, private val after: () -> Unit) : LinearLayout(c) {
+    val rows = ArrayList<SettingRow>()
+
+    init {
+        orientation = VERTICAL
+        for (item in items) {
+            val r = SettingRow(c, item)
+            r.onChanged = {
+                refreshAll()
+                after()
+            }
+            rows.add(r)
+            addView(r, LayoutParams(MATCH, WRAP))
+        }
+    }
+
+    fun refreshAll() {
+        rows.forEach { it.refresh() }
+    }
+
+    fun focusFirst() {
+        rows.firstOrNull { it.isFocusable }?.requestFocusFromTouch()
+    }
+}
+
+// ---------------------------------------------------------------- dialog
+
+class Overlay(private val ctx: Context, private val host: FrameLayout) {
+    private var root: View? = null
+    val isOpen: Boolean get() = root != null
+
+    fun dismiss() {
+        root?.let { host.removeView(it) }
+        root = null
+    }
+
+    private fun open(title: String, body: View) {
+        dismiss()
+        val bg = FrameLayout(ctx)
+        bg.setBackgroundColor(Col.SCRIM)
+        bg.isClickable = true
+        bg.setOnClickListener { dismiss() }
+        val card = LinearLayout(ctx)
+        card.orientation = LinearLayout.VERTICAL
+        card.background = rounded(Col.CARD, ctx.dp(10).toFloat(), Col.ACCENT, ctx.dp(1))
+        card.setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(14))
+        card.isClickable = true
+        val t = tv(ctx, title, 20f, Col.ACCENT, true)
+        t.setPadding(ctx.dp(6), 0, 0, ctx.dp(8))
+        card.addView(t)
+        card.addView(body)
+        bg.addView(card, FrameLayout.LayoutParams(ctx.dp(420), WRAP, Gravity.CENTER))
+        host.addView(bg, FrameLayout.LayoutParams(MATCH, MATCH))
+        root = bg
+    }
+
+    private fun maxH(): Int = (ctx.resources.displayMetrics.heightPixels * 0.62f).toInt()
+
+    fun showChoice(title: String, labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        val list = LinearLayout(ctx)
+        list.orientation = LinearLayout.VERTICAL
+        val rows = ArrayList<FocusRow>()
+        labels.forEachIndexed { i, l ->
+            val r = FocusRow(ctx)
+            r.addView(tv(ctx, (if (i == selected) "●  " else "     ") + l, 17f))
+            r.onActivate = {
+                dismiss()
+                onPick(i)
+            }
+            rows.add(r)
+            list.addView(r, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+        val sc = MaxHeightScroll(ctx, maxH())
+        sc.addView(list)
+        open(title, sc)
+        val target = rows.getOrNull(selected) ?: rows.firstOrNull()
+        target?.post { target.requestFocusFromTouch() }
+    }
+
+    fun showSettings(title: String, items: List<SettingItem>, after: () -> Unit = {}) {
+        val sl = SettingsList(ctx, items, after)
+        val sc = MaxHeightScroll(ctx, maxH())
+        sc.addView(sl)
+        open(title, sc)
+        sl.post { sl.focusFirst() }
+    }
+
+    /** Pulangkan fungsi untuk kemas kini teks mesej. button=null → tiada butang. */
+    fun showMessage(title: String, text: String, button: String? = "OK"): (String) -> Unit {
+        val col = LinearLayout(ctx)
+        col.orientation = LinearLayout.VERTICAL
+        val m = tv(ctx, text, 16f)
+        m.setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(6), ctx.dp(10))
+        col.addView(m)
+        val btn: FocusRow? = if (button != null) {
+            val b = FocusRow(ctx)
+            b.addView(tv(ctx, button, 17f, Col.TEXT, true))
+            b.gravity = Gravity.CENTER
+            b.onActivate = { dismiss() }
+            col.addView(b, LinearLayout.LayoutParams(MATCH, WRAP))
+            b
+        } else {
+            null
+        }
+        val sc = MaxHeightScroll(ctx, maxH())
+        sc.addView(col)
+        open(title, sc)
+        if (btn != null) btn.post { btn.requestFocusFromTouch() }
+        return { s -> m.text = s }
+    }
+}

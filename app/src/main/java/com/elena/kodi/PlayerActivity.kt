@@ -1,0 +1,859 @@
+package com.elena.kodi
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.text.SpannableStringBuilder
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class PlayerActivity : Activity(), Player.Listener {
+    private class Emb(val group: Tracks.Group, val index: Int, val label: String, val lang: String)
+
+    private val ui = Handler(Looper.getMainLooper())
+    private var player: ExoPlayer? = null
+    private var paths: List<String> = emptyList()
+
+    private lateinit var gl: VideoGlView
+    private lateinit var vrc: VrContainer
+    private lateinit var ov: FrameLayout
+    private lateinit var overlay: Overlay
+    private lateinit var subTv: TextView
+    private lateinit var titleTv: TextView
+    private lateinit var clockTv: TextView
+    private lateinit var curTv: TextView
+    private lateinit var durTv: TextView
+    private lateinit var statusTv: TextView
+    private lateinit var msgTv: TextView
+    private lateinit var seek: SeekBarView
+    private lateinit var topBar: View
+    private lateinit var bottomBar: View
+
+    private var curSurface: android.view.Surface? = null
+    private var osdOn = false
+    private var tickN = 0
+
+    // sarikata
+    private var subMode = 0 // 0 mati, 1 fail luar, 2 terbenam
+    private var extSubs: List<SubSource> = emptyList()
+    private var extIndex = -1
+    private var cues: List<SubCue> = emptyList()
+    private var embSubs: List<Emb> = emptyList()
+    private var audios: List<Emb> = emptyList()
+    private var curEmb: Emb? = null
+    private var delayMs = 0L
+    private var subLabel = "Mati"
+    private var subChosen = false
+    private var lastSubKey = -1
+
+    private val hideRun = Runnable { if (!overlay.isOpen) hideOsd() }
+    private val msgHide = Runnable { msgTv.visibility = View.GONE }
+    private val tick = object : Runnable {
+        override fun run() {
+            onTick()
+            ui.postDelayed(this, 100)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Prefs.init(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        goImmersive(this)
+        val (list, index) = resolvePaths()
+        if (list.isEmpty()) {
+            finish()
+            return
+        }
+        paths = list
+        buildUi()
+        initPlayer(index)
+        applyAll()
+    }
+
+    private fun resolvePaths(): Pair<List<String>, Int> {
+        val l = intent.getStringArrayListExtra("paths")
+        if (l != null && l.isNotEmpty()) {
+            return Pair(l.toList(), intent.getIntExtra("index", 0).coerceIn(0, l.size - 1))
+        }
+        val d = intent.data ?: return Pair(emptyList(), 0)
+        val p = if (d.scheme == "file") (d.path ?: d.toString()) else d.toString()
+        return Pair(listOf(p), 0)
+    }
+
+    private fun toUri(p: String): Uri = if (p.startsWith("/")) Uri.fromFile(File(p)) else Uri.parse(p)
+
+    // ------------------------------------------------------------ UI
+
+    private fun grad(top: Boolean): GradientDrawable {
+        val a = Color.parseColor("#B0000000")
+        val b = Color.parseColor("#00000000")
+        return GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            if (top) intArrayOf(a, b) else intArrayOf(b, a)
+        )
+    }
+
+    private fun touchBtn(label: String, run: () -> Unit): TextView {
+        val t = tv(this, label, 15f, Col.TEXT, true)
+        t.setPadding(dp(14), dp(7), dp(14), dp(7))
+        t.background = rounded(Color.parseColor("#55FFFFFF"), dp(6).toFloat())
+        t.isClickable = true
+        t.isFocusable = false
+        t.setOnClickListener {
+            run()
+            showOsd(true)
+        }
+        return t
+    }
+
+    private fun buildUi() {
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Color.BLACK)
+        gl = VideoGlView(this)
+        root.addView(gl, FrameLayout.LayoutParams(MATCH, MATCH))
+        vrc = VrContainer(this)
+        root.addView(vrc, FrameLayout.LayoutParams(MATCH, MATCH))
+        ov = FrameLayout(this)
+        ov.isClickable = true
+        ov.setOnClickListener { if (osdOn) hideOsd() else showOsd(true) }
+        vrc.addView(ov, FrameLayout.LayoutParams(MATCH, MATCH))
+        setContentView(root)
+
+        subTv = TextView(this)
+        subTv.gravity = Gravity.CENTER
+        subTv.visibility = View.GONE
+        ov.addView(subTv, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+
+        // bar atas
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.HORIZONTAL
+        top.gravity = Gravity.CENTER_VERTICAL
+        top.background = grad(true)
+        top.setPadding(dp(28), dp(14), dp(28), dp(24))
+        titleTv = tv(this, "", 18f, Col.TEXT, true)
+        titleTv.maxLines = 1
+        titleTv.ellipsize = android.text.TextUtils.TruncateAt.END
+        clockTv = tv(this, "", 16f, Col.DIM)
+        top.addView(titleTv, LinearLayout.LayoutParams(0, WRAP, 1f))
+        top.addView(clockTv)
+        ov.addView(top, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
+        topBar = top
+
+        // bar bawah
+        val bottom = LinearLayout(this)
+        bottom.orientation = LinearLayout.VERTICAL
+        bottom.background = grad(false)
+        bottom.setPadding(dp(28), dp(26), dp(28), dp(12))
+        val r1 = LinearLayout(this)
+        r1.gravity = Gravity.CENTER_VERTICAL
+        curTv = tv(this, "00:00", 15f)
+        durTv = tv(this, "00:00", 15f)
+        seek = SeekBarView(this)
+        seek.onSeek = { f ->
+            val p = player
+            if (p != null && p.duration != C.TIME_UNSET) p.seekTo((f * p.duration).toLong())
+        }
+        r1.addView(curTv)
+        val slp = LinearLayout.LayoutParams(0, dp(28), 1f)
+        slp.leftMargin = dp(12)
+        slp.rightMargin = dp(12)
+        r1.addView(seek, slp)
+        r1.addView(durTv)
+        bottom.addView(r1, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        val r2 = LinearLayout(this)
+        r2.gravity = Gravity.CENTER_VERTICAL
+        statusTv = tv(this, "", 14f, Col.DIM)
+        statusTv.maxLines = 1
+        statusTv.ellipsize = android.text.TextUtils.TruncateAt.END
+        r2.addView(statusTv, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val btns = listOf<Pair<String, () -> Unit>>(
+            Pair("|◀") { handleAct(Act.PREV, 0) },
+            Pair("◀◀") { handleAct(Act.SEEK_BACK, 0) },
+            Pair("▶ / ❚❚") { handleAct(Act.PLAY_PAUSE, 0) },
+            Pair("▶▶") { handleAct(Act.SEEK_FWD, 0) },
+            Pair("▶|") { handleAct(Act.NEXT, 0) },
+            Pair("Sarikata") { handleAct(Act.SUB_MENU, 0) },
+            Pair("Audio") { handleAct(Act.AUDIO_MENU, 0) },
+            Pair("Menu") { handleAct(Act.QUICK_MENU, 0) }
+        )
+        for ((l, run) in btns) {
+            val lp = LinearLayout.LayoutParams(WRAP, WRAP)
+            lp.leftMargin = dp(6)
+            r2.addView(touchBtn(l, run), lp)
+        }
+        bottom.addView(r2, LinearLayout.LayoutParams(MATCH, WRAP))
+        ov.addView(bottom, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        bottomBar = bottom
+
+        msgTv = tv(this, "", 18f, Col.TEXT, true)
+        msgTv.background = rounded(Color.parseColor("#CC000000"), dp(8).toFloat())
+        msgTv.setPadding(dp(16), dp(8), dp(16), dp(8))
+        msgTv.visibility = View.GONE
+        val mlp = FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        mlp.topMargin = dp(70)
+        ov.addView(msgTv, mlp)
+
+        overlay = Overlay(this, ov)
+        hideOsd()
+    }
+
+    private fun toast(t: String) {
+        msgTv.text = t
+        msgTv.visibility = View.VISIBLE
+        ui.removeCallbacks(msgHide)
+        ui.postDelayed(msgHide, 1800)
+    }
+
+    private fun showOsd(autoHide: Boolean) {
+        osdOn = true
+        topBar.visibility = View.VISIBLE
+        bottomBar.visibility = View.VISIBLE
+        updateOsd()
+        ui.removeCallbacks(hideRun)
+        if (autoHide && player?.isPlaying == true) ui.postDelayed(hideRun, 4000)
+    }
+
+    private fun hideOsd() {
+        osdOn = false
+        topBar.visibility = View.GONE
+        bottomBar.visibility = View.GONE
+        ui.removeCallbacks(hideRun)
+    }
+
+    private fun updateOsd() {
+        val p = player ?: return
+        val pos = p.currentPosition
+        val dur = if (p.duration == C.TIME_UNSET) 0L else p.duration
+        curTv.text = fmtTime(pos)
+        durTv.text = fmtTime(dur)
+        seek.progress = if (dur > 0) pos.toFloat() / dur else 0f
+        clockTv.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val sb = StringBuilder()
+        sb.append(if (p.isPlaying) "▶" else "❚❚")
+        sb.append("   ${p.currentMediaItemIndex + 1}/${paths.size}")
+        val sp = p.playbackParameters.speed
+        if (sp != 1f) sb.append("   ${sp}x")
+        sb.append("   Sarikata: $subLabel")
+        if (subMode == 1 && delayMs != 0L) sb.append(String.format(" (%+.1fs)", delayMs / 1000.0))
+        if (Prefs.vr) sb.append("   VR")
+        statusTv.text = sb.toString()
+    }
+
+    private fun applySubStyle() {
+        subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.subSize.toFloat())
+        subTv.setTextColor(Cfg.subColorVals[Prefs.subColor.coerceIn(0, Cfg.subColorVals.size - 1)])
+        val bgc = Cfg.subBgVals[Prefs.subBg.coerceIn(0, Cfg.subBgVals.size - 1)]
+        subTv.background = rounded(bgc, dp(4).toFloat())
+        subTv.setPadding(dp(10), dp(3), dp(10), dp(3))
+        subTv.typeface = if (Prefs.subOutline) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        if (Prefs.subOutline) subTv.setShadowLayer(dp(4).toFloat(), 0f, 0f, Color.BLACK)
+        else subTv.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        val dm = resources.displayMetrics
+        subTv.maxWidth = (dm.widthPixels * (if (Prefs.vr) 0.42f else 0.82f)).toInt()
+        val lp = subTv.layoutParams as FrameLayout.LayoutParams
+        lp.bottomMargin = (dm.heightPixels * Prefs.subPos / 100f).toInt()
+        subTv.layoutParams = lp
+    }
+
+    private fun applyAll() {
+        gl.configure(
+            Prefs.vr, Prefs.vr3d, Cfg.ratioVals[Prefs.vrRatio.coerceIn(0, Cfg.ratioVals.size - 1)],
+            Prefs.vrZoom / 100f, Prefs.vrSep, Prefs.vrV, Prefs.aspect
+        )
+        vrc.configure(Prefs.vr, Prefs.vrUi / 100f, Prefs.vrSep, Prefs.vrV)
+        applySubStyle()
+    }
+
+    // ------------------------------------------------------------ pemain
+
+    private fun initPlayer(startIndex: Int) {
+        val rf = DefaultRenderersFactory(this)
+            .setExtensionRendererMode(Prefs.ffmpeg.coerceIn(0, 2))
+            .setEnableDecoderFallback(true)
+        val p = ExoPlayer.Builder(this, rf).build()
+        p.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        p.setHandleAudioBecomingNoisy(true)
+        p.addListener(this)
+        val audioLang = Cfg.langCodes[Prefs.audioLang.coerceIn(0, Cfg.langCodes.size - 1)]
+        val subLang = Cfg.langCodes[Prefs.subLang.coerceIn(0, Cfg.langCodes.size - 1)]
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguage(if (audioLang.isEmpty()) null else audioLang)
+            .setPreferredTextLanguage(if (subLang.isEmpty()) null else subLang)
+            .build()
+        player = p
+
+        gl.surfaceListener = { s ->
+            val old = curSurface
+            curSurface = s
+            player?.setVideoSurface(s)
+            if (old != null) ui.postDelayed({ old.release() }, 1000)
+        }
+
+        var startPos = 0L
+        val first = paths[startIndex]
+        val h = History.get(first)
+        if (Prefs.resume && h != null && h.pos > 10_000 && (h.dur <= 0 || h.pos < h.dur - 20_000)) {
+            startPos = h.pos
+            toast("Sambung dari ${fmtTime(h.pos)}")
+        }
+        onNewItem(first)
+        p.setMediaItems(paths.map { MediaItem.fromUri(toUri(it)) }, startIndex, startPos)
+        p.setPlaybackSpeed(Cfg.speeds[Prefs.speed.coerceIn(0, Cfg.speeds.size - 1)])
+        p.prepare()
+        p.playWhenReady = true
+        ui.post(tick)
+    }
+
+    private fun curPath(): String? = paths.getOrNull(player?.currentMediaItemIndex ?: 0)
+
+    private fun onNewItem(path: String) {
+        subMode = 0
+        extIndex = -1
+        cues = emptyList()
+        embSubs = emptyList()
+        curEmb = null
+        subChosen = false
+        delayMs = 0L
+        subLabel = "Mati"
+        lastSubKey = -1
+        extSubs = if (Prefs.subExt) Library.findSubs(path) else emptyList()
+        if (::subTv.isInitialized) setSubText(null)
+        if (::titleTv.isInitialized) titleTv.text = titleOf(path)
+        val p = player
+        if (p != null) {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+        }
+    }
+
+    private fun resumeIfAny(path: String, p: ExoPlayer) {
+        if (!Prefs.resume) return
+        val e = History.get(path) ?: return
+        if (e.pos > 10_000 && (e.dur <= 0 || e.pos < e.dur - 20_000)) {
+            p.seekTo(e.pos)
+            toast("Sambung dari ${fmtTime(e.pos)}")
+        }
+    }
+
+    private fun saveHistory() {
+        val p = player ?: return
+        if (p.playbackState == Player.STATE_IDLE) return
+        val path = curPath() ?: return
+        val dur = if (p.duration == C.TIME_UNSET) 0L else p.duration
+        var pos = p.currentPosition
+        if (dur > 0 && pos > dur - 15_000) pos = 0
+        History.update(path, pos, dur)
+    }
+
+    private fun onTick() {
+        val p = player ?: return
+        tickN++
+        if (subMode == 1) updateExternalSub(p.currentPosition)
+        if (osdOn && tickN % 5 == 0) updateOsd()
+        if (tickN % 50 == 0) saveHistory()
+    }
+
+    // ------------------------------------------------------------ Player.Listener
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_ENDED) {
+            val p = player
+            if (p == null || !p.hasNextMediaItem()) {
+                History.update(curPath() ?: "", 0, 0)
+                finish()
+            }
+        }
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        showOsd(isPlaying)
+    }
+
+    override fun onVideoSizeChanged(videoSize: VideoSize) {
+        gl.setVideoSize(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
+    }
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        val p = player ?: return
+        val path = paths.getOrNull(p.currentMediaItemIndex) ?: return
+        onNewItem(path)
+        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+            reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
+        ) {
+            resumeIfAny(path, p)
+        }
+    }
+
+    override fun onCues(cueGroup: CueGroup) {
+        if (subMode != 2) return
+        val sb = SpannableStringBuilder()
+        for (c in cueGroup.cues) {
+            val t = c.text ?: continue
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(t)
+        }
+        setSubText(if (sb.isEmpty()) null else sb)
+    }
+
+    override fun onTracksChanged(tracks: Tracks) {
+        val s = ArrayList<Emb>()
+        val a = ArrayList<Emb>()
+        for (g in tracks.groups) {
+            for (i in 0 until g.length) {
+                val f = g.getTrackFormat(i)
+                val lang = f.language ?: ""
+                if (g.type == C.TRACK_TYPE_TEXT) {
+                    s.add(Emb(g, i, trackLabel(f, s.size, false), lang))
+                } else if (g.type == C.TRACK_TYPE_AUDIO) {
+                    val sup = if (g.isTrackSupported(i)) "" else " (tiada decoder)"
+                    a.add(Emb(g, i, trackLabel(f, a.size, true) + sup, lang))
+                }
+            }
+        }
+        embSubs = s
+        audios = a
+        autoSelectSub()
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        overlay.showMessage("Ralat main video", "${error.errorCodeName}\n${error.message ?: ""}")
+    }
+
+    // ------------------------------------------------------------ sarikata
+
+    private fun codecName(mime: String?): String = when (mime) {
+        null -> ""
+        "audio/ac3" -> "AC3"
+        "audio/eac3", "audio/eac3-joc" -> "E-AC3"
+        "audio/vnd.dts" -> "DTS"
+        "audio/vnd.dts.hd" -> "DTS-HD"
+        "audio/true-hd" -> "TrueHD"
+        "audio/mp4a-latm" -> "AAC"
+        "audio/mpeg" -> "MP3"
+        "audio/opus" -> "Opus"
+        "audio/flac" -> "FLAC"
+        "application/x-subrip" -> "SRT"
+        "text/x-ssa" -> "ASS"
+        "text/vtt" -> "VTT"
+        "application/pgs" -> "PGS"
+        "application/dvbsubs" -> "DVB"
+        "video/hevc" -> "HEVC"
+        "video/avc" -> "H.264"
+        "video/av01" -> "AV1"
+        else -> mime.substringAfter('/')
+    }
+
+    private fun trackLabel(f: Format, n: Int, audio: Boolean): String {
+        val lang = f.language?.takeIf { it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage }
+        val name = listOfNotNull(f.label, lang).distinct().joinToString(" · ").ifEmpty { "Trek ${n + 1}" }
+        val extra = ArrayList<String>()
+        val cn = codecName(f.sampleMimeType)
+        if (cn.isNotEmpty()) extra.add(cn)
+        if (audio && f.channelCount > 0) extra.add("${f.channelCount}ch")
+        return if (extra.isEmpty()) name else name + " · " + extra.joinToString(" ")
+    }
+
+    private fun setSubText(t: CharSequence?) {
+        if (t == null || t.isBlank()) {
+            if (subTv.visibility != View.GONE) subTv.visibility = View.GONE
+        } else {
+            subTv.text = t
+            subTv.visibility = View.VISIBLE
+        }
+    }
+
+    private fun setTextDisabled(disabled: Boolean) {
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disabled)
+            .build()
+    }
+
+    private fun setSubOff() {
+        subMode = 0
+        curEmb = null
+        subLabel = "Mati"
+        cues = emptyList()
+        setSubText(null)
+        setTextDisabled(true)
+    }
+
+    private fun selectExternal(i: Int) {
+        val s = extSubs.getOrNull(i) ?: return
+        subMode = 1
+        extIndex = i
+        curEmb = null
+        subLabel = s.label
+        lastSubKey = -1
+        cues = emptyList()
+        setTextDisabled(true)
+        val enc = Cfg.encNames[Prefs.subEnc.coerceIn(0, Cfg.encNames.size - 1)]
+        Thread {
+            val c = try {
+                val bytes = s.bytes ?: File(s.path ?: "").readBytes()
+                Subs.parse(bytes, s.path ?: s.label, enc)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            ui.post {
+                if (subMode == 1 && extIndex == i) {
+                    cues = c
+                    if (c.isEmpty()) toast("Sarikata kosong / gagal dibaca")
+                }
+            }
+        }.start()
+    }
+
+    private fun selectEmbedded(e: Emb) {
+        subMode = 2
+        curEmb = e
+        extIndex = -1
+        cues = emptyList()
+        subLabel = e.label
+        setSubText(null)
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(e.group.mediaTrackGroup, e.index))
+            .build()
+    }
+
+    private fun autoSelectSub() {
+        if (subChosen) return
+        subChosen = true
+        if (!Prefs.subAuto) {
+            setTextDisabled(true)
+            return
+        }
+        val lang = Cfg.langCodes[Prefs.subLang.coerceIn(0, Cfg.langCodes.size - 1)]
+        val extMatch = if (lang.isNotEmpty()) extSubs.indexOfFirst { it.lang.startsWith(lang) } else -1
+        val embMatch = if (lang.isNotEmpty()) embSubs.indexOfFirst { it.lang.startsWith(lang) } else -1
+        when {
+            extMatch >= 0 -> selectExternal(extMatch)
+            embMatch >= 0 -> selectEmbedded(embSubs[embMatch])
+            extSubs.isNotEmpty() -> selectExternal(0)
+            embSubs.isNotEmpty() -> selectEmbedded(embSubs[0])
+            else -> setTextDisabled(true)
+        }
+    }
+
+    private fun updateExternalSub(pos: Long) {
+        val list = cues
+        if (list.isEmpty()) return
+        val t = pos - delayMs
+        var lo = 0
+        var hi = list.size - 1
+        var idx = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (list[mid].start <= t) {
+                idx = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        val active = ArrayList<Int>()
+        var j = idx
+        var n = 0
+        while (j >= 0 && n < 8) {
+            if (list[j].end > t) active.add(j)
+            j--
+            n++
+        }
+        val key = if (active.isEmpty()) -1 else active.fold(17) { acc, v -> acc * 31 + v }
+        if (key == lastSubKey) return
+        lastSubKey = key
+        if (active.isEmpty()) {
+            setSubText(null)
+            return
+        }
+        active.reverse()
+        val sb = SpannableStringBuilder()
+        for (k in active) {
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(list[k].text)
+        }
+        setSubText(sb)
+    }
+
+    private fun showSubMenu() {
+        val labels = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        labels.add("Mati")
+        acts.add { setSubOff() }
+        extSubs.forEachIndexed { i, s ->
+            labels.add("Fail: ${s.label}")
+            acts.add { selectExternal(i) }
+        }
+        embSubs.forEach { e ->
+            labels.add("Terbenam: ${e.label}")
+            acts.add { selectEmbedded(e) }
+        }
+        labels.add("Muat sarikata dari fail…")
+        acts.add { pickSubFile() }
+        labels.add("Tetapan sarikata…")
+        acts.add { showSubSettings() }
+        var sel = 0
+        if (subMode == 1) sel = 1 + extIndex
+        else if (subMode == 2) sel = 1 + extSubs.size + embSubs.indexOfFirst { it === curEmb }
+        overlay.showChoice("Sarikata", labels, sel.coerceAtLeast(0)) { i -> acts[i]() }
+    }
+
+    private fun showSubSettings() {
+        overlay.showSettings(
+            "Tetapan sarikata",
+            listOf(
+                numberItem("Kelewatan sarikata (fail luar)", -30000, 30000, 100, " ms",
+                    { delayMs.toInt() }, { delayMs = it.toLong(); lastSubKey = -1 }),
+                numberItem("Saiz", 12, 60, 2, "", { Prefs.subSize }, { Prefs.subSize = it }),
+                choiceItem("Warna", Cfg.subColors, { Prefs.subColor }, { Prefs.subColor = it }),
+                choiceItem("Latar", Cfg.subBgs, { Prefs.subBg }, { Prefs.subBg = it }),
+                toggleItem("Garisan tepi / bayang", { Prefs.subOutline }, { Prefs.subOutline = it }),
+                numberItem("Kedudukan dari bawah", 0, 40, 2, "%", { Prefs.subPos }, { Prefs.subPos = it }),
+                choiceItem("Encoding (fail luar)", Cfg.encLabels, { Prefs.subEnc }, {
+                    Prefs.subEnc = it
+                    if (subMode == 1) selectExternal(extIndex)
+                })
+            )
+        ) { applySubStyle() }
+    }
+
+    private fun pickSubFile() {
+        val i = Intent(Intent.ACTION_GET_CONTENT)
+        i.type = "*/*"
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        startActivityForResult(i, 77)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 77 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        Thread {
+            try {
+                val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                var name = "sarikata"
+                contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val ix = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (ix >= 0 && c.moveToFirst()) name = c.getString(ix) ?: name
+                }
+                ui.post {
+                    extSubs = extSubs + SubSource(name, name.lowercase(), null, bytes)
+                    selectExternal(extSubs.size - 1)
+                }
+            } catch (e: Exception) {
+                ui.post { toast("Gagal baca fail sarikata") }
+            }
+        }.start()
+    }
+
+    // ------------------------------------------------------------ audio & menu
+
+    private fun showAudioMenu() {
+        if (audios.isEmpty()) {
+            toast("Tiada trek audio")
+            return
+        }
+        val labels = audios.map { it.label }
+        val sel = audios.indexOfFirst { it.group.isTrackSelected(it.index) }.coerceAtLeast(0)
+        overlay.showChoice("Audio", labels, sel) { i ->
+            val e = audios[i]
+            val p = player
+            if (p != null) {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .setOverrideForType(TrackSelectionOverride(e.group.mediaTrackGroup, e.index))
+                    .build()
+            }
+        }
+    }
+
+    private fun setSpeed(i: Int) {
+        Prefs.speed = i
+        player?.setPlaybackSpeed(Cfg.speeds[i])
+    }
+
+    private fun showQuickMenu() {
+        overlay.showSettings(
+            "Tetapan pantas",
+            listOf(
+                choiceItem("Kelajuan", Cfg.speedLabels, { Prefs.speed }, { setSpeed(it) }),
+                choiceItem("Mod aspek", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it }),
+                toggleItem("VR Mode", { Prefs.vr }, { Prefs.vr = it }),
+                choiceItem("Format video 3D", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
+                choiceItem("Nisbah gambar VR", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
+                numberItem("Zum video VR", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
+                numberItem("Jarak mata", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
+                numberItem("Anjakan menegak", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
+                numberItem("Saiz UI dalam VR", 50, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
+                actionItem("Sarikata…") { overlay.dismiss(); showSubMenu() },
+                actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },
+                actionItem("Maklumat video…") { overlay.dismiss(); showInfo() }
+            )
+        ) { applyAll() }
+    }
+
+    private fun showInfo() {
+        val p = player ?: return
+        val v = p.videoFormat
+        val a = p.audioFormat
+        val sb = StringBuilder()
+        sb.append("Fail: ").append(curPath() ?: "").append('\n')
+        if (v != null) {
+            sb.append("Video: ${v.width}x${v.height} ${codecName(v.sampleMimeType)}")
+            if (v.bitrate > 0) sb.append(" ${v.bitrate / 1000} kbps")
+            sb.append('\n')
+        }
+        if (a != null) {
+            sb.append("Audio: ${codecName(a.sampleMimeType)} ${a.channelCount}ch ${a.sampleRate}Hz\n")
+        }
+        sb.append("Decoder audio FFmpeg: ${Cfg.ffmpeg[Prefs.ffmpeg.coerceIn(0, 2)]}")
+        overlay.showMessage("Maklumat video", sb.toString())
+    }
+
+    // ------------------------------------------------------------ kawalan
+
+    private fun seekBy(d: Long) {
+        val p = player ?: return
+        var t = p.currentPosition + d
+        val dur = p.duration
+        if (dur != C.TIME_UNSET && t > dur - 500) t = (dur - 500).coerceAtLeast(0)
+        p.seekTo(t.coerceAtLeast(0))
+        showOsd(true)
+    }
+
+    private fun delayText(): String = String.format("Kelewatan sarikata: %+.1f s", delayMs / 1000.0)
+
+    private fun handleAct(a: Act, rep: Int) {
+        val p = player ?: return
+        val mult = (1 + rep / 3).coerceAtMost(8)
+        when (a) {
+            Act.PLAY_PAUSE -> if (rep == 0) {
+                if (p.isPlaying) p.pause() else p.play()
+                showOsd(true)
+            }
+            Act.SEEK_BACK -> seekBy(-Prefs.seekSmall * 1000L * mult)
+            Act.SEEK_FWD -> seekBy(Prefs.seekSmall * 1000L * mult)
+            Act.SEEK_BACK_BIG -> seekBy(-Prefs.seekBig * 1000L)
+            Act.SEEK_FWD_BIG -> seekBy(Prefs.seekBig * 1000L)
+            Act.PREV -> if (rep == 0) {
+                if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem() else p.seekTo(0)
+            }
+            Act.NEXT -> if (rep == 0 && p.hasNextMediaItem()) p.seekToNextMediaItem()
+            Act.SUB_MENU -> if (rep == 0) showSubMenu()
+            Act.AUDIO_MENU -> if (rep == 0) showAudioMenu()
+            Act.QUICK_MENU -> if (rep == 0) showQuickMenu()
+            Act.VR_TOGGLE -> if (rep == 0) {
+                Prefs.vr = !Prefs.vr
+                applyAll()
+                toast("VR Mode: " + (if (Prefs.vr) "Hidup" else "Mati"))
+            }
+            Act.SUB_DELAY_MINUS -> {
+                delayMs -= 100
+                lastSubKey = -1
+                toast(delayText())
+            }
+            Act.SUB_DELAY_PLUS -> {
+                delayMs += 100
+                lastSubKey = -1
+                toast(delayText())
+            }
+            Act.SPEED -> if (rep == 0) {
+                val n = (Prefs.speed + 1) % Cfg.speeds.size
+                setSpeed(n)
+                toast("Kelajuan: " + Cfg.speedLabels[n])
+            }
+            Act.ASPECT -> if (rep == 0) {
+                Prefs.aspect = (Prefs.aspect + 1) % Cfg.aspect.size
+                applyAll()
+                toast("Aspek: " + Cfg.aspect[Prefs.aspect])
+            }
+            Act.INFO -> if (rep == 0) showOsd(true)
+            Act.EXIT -> if (rep == 0) finish()
+        }
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent?): Boolean {
+        if (e == null) return super.dispatchKeyEvent(e)
+        if (overlay.isOpen) {
+            if (e.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+                if (e.action == KeyEvent.ACTION_UP) overlay.dismiss()
+                return true
+            }
+            return super.dispatchKeyEvent(e)
+        }
+        if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
+        val a = Keymap.actionFor(e.keyCode) ?: return super.dispatchKeyEvent(e)
+        if (e.action == KeyEvent.ACTION_DOWN) handleAct(a, e.repeatCount)
+        return true
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (overlay.isOpen) overlay.dismiss() else finish()
+    }
+
+    // ------------------------------------------------------------ kitar hayat
+
+    override fun onResume() {
+        super.onResume()
+        if (::gl.isInitialized) gl.onResume()
+        goImmersive(this)
+    }
+
+    override fun onPause() {
+        saveHistory()
+        player?.pause()
+        if (::gl.isInitialized) gl.onPause()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) goImmersive(this)
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
+        player?.release()
+        player = null
+        curSurface?.release()
+        curSurface = null
+        super.onDestroy()
+    }
+}
