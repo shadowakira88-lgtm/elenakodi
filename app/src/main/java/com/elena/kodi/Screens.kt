@@ -914,24 +914,55 @@ fun filesPanel(act: MainActivity): PanelScreen {
 
 fun systemSettingsScreen(act: MainActivity): PanelScreen {
     val rows = listOf(
-        navRow("VR settings", "vr", "Eye distance, vertical shift, UI size, zoom, 3D format and aspect.", { act.push(vrPanel(act)) }),
+        navRow("VR settings", "vr", "Eye distance, shifts, per-eye calibration, UI size, zoom, 3D format and aspect.", { act.push(vrPanel(act)) }),
+        navRow("View settings", "interface", "Shift and zoom the picture without VR. Does not affect VR settings.", { act.push(viewPanel(act)) }),
         navRow("System update", "update", "Check for a new version and install it.", { act.push(updatePanel(act)) })
     )
     return PanelScreen(act, "System Settings", rows, "system", "")
 }
 
 fun vrPanel(act: MainActivity): PanelScreen {
+    var panel: PanelScreen? = null
     val items = listOf(
         toggleItem("VR Mode", { Prefs.vr }, { Prefs.vr = it }),
         numberItem("Eye distance", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
         numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
+        numberItem("Horizontal shift", -300, 300, 5, " px", { Prefs.vrH }, { Prefs.vrH = it }),
         numberItem("UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
         numberItem("Video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
+        numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
+        numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
+        numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),
+        numberItem("Right eye: vertical", -150, 150, 1, " px", { Prefs.vrRy }, { Prefs.vrRy = it }),
+        actionItem("Reset eye calibration") {
+            Prefs.vrLx = 0; Prefs.vrLy = 0; Prefs.vrRx = 0; Prefs.vrRy = 0
+            act.applyPrefs()
+            panel?.refreshAll()
+        },
         choiceItem("3D video format", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
         choiceItem("VR aspect ratio", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
         choiceItem("Video aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it })
     )
-    return PanelScreen(act, "VR settings", items.map { PRow(it.title, item = it) }, "vr", "Left/Right changes a value. Adjust until it is comfortable for your eyes.")
+    val p = PanelScreen(act, "VR settings", items.map { PRow(it.title, item = it) }, "vr", "Left/Right changes a value. Eye distance, shifts and zoom move both eyes; Left/Right eye rows calibrate each side separately.")
+    panel = p
+    return p
+}
+
+fun viewPanel(act: MainActivity): PanelScreen {
+    var panel: PanelScreen? = null
+    val items = listOf(
+        numberItem("Vertical shift", -400, 400, 5, " px", { Prefs.viewV }, { Prefs.viewV = it }),
+        numberItem("Horizontal shift", -400, 400, 5, " px", { Prefs.viewH }, { Prefs.viewH = it }),
+        numberItem("Zoom", 50, 150, 5, "%", { Prefs.viewZoom }, { Prefs.viewZoom = it }),
+        actionItem("Reset view") {
+            Prefs.viewV = 0; Prefs.viewH = 0; Prefs.viewZoom = 100
+            act.applyPrefs()
+            panel?.refreshAll()
+        }
+    )
+    val p = PanelScreen(act, "View settings", items.map { PRow(it.title, item = it) }, "interface", "Used only when VR Mode is OFF. These never change your VR settings.")
+    panel = p
+    return p
 }
 
 fun updatePanel(act: MainActivity): PanelScreen {

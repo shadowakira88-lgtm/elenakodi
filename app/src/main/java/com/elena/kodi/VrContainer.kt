@@ -7,42 +7,41 @@ import android.view.MotionEvent
 import android.widget.FrameLayout
 
 /**
- * Bila VR hidup: kandungan (child) diukur separuh lebar, kemudian dilukis dua kali
- * (mata kiri + mata kanan) supaya app boleh dilihat dalam goggle VR.
+ * The UI is laid out on a virtual canvas and drawn once (normal) or twice (VR, one per eye).
+ * Each view has its own x/y offset so every eye can be calibrated independently.
  */
 class VrContainer(ctx: Context) : FrameLayout(ctx) {
     private var vr = false
     private var scale = 1f
-    private var sep = 0
-    private var vOff = 0
+    private var off = intArrayOf(0, 0, 0, 0)
 
     init {
         clipChildren = false
         clipToPadding = false
     }
 
-    fun configure(vr: Boolean, scale: Float, sep: Int, vOff: Int) {
-        val relayout = this.vr != vr
+    fun configure(vr: Boolean, scale: Float, off: IntArray) {
+        val relayout = this.vr != vr || this.scale != scale.coerceIn(0.3f, 1.6f)
         this.vr = vr
-        this.scale = scale.coerceIn(0.3f, 1.2f)
-        if (vr) requestLayout()
-        this.sep = sep
-        this.vOff = vOff
+        this.scale = scale.coerceIn(0.3f, 1.6f)
+        this.off = off
         if (relayout) requestLayout()
         invalidate()
     }
 
+    private fun regionW(): Float = if (vr) width / 2f else width.toFloat()
+
     private var touchEye = 0
 
-    /** In VR mode the UI is drawn twice; map a touch on either eye back to UI coordinates. */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (!vr) return super.dispatchTouchEvent(ev)
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) touchEye = if (ev.x < width / 2f) 0 else 1
-        val hw = width / 2f
-        val shift = if (touchEye == 0) sep else -sep
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            touchEye = if (vr && ev.x >= width / 2f) 1 else 0
+        }
+        val dx = off[touchEye * 2]
+        val dy = off[touchEye * 2 + 1]
         val e = MotionEvent.obtain(ev)
         val m = Matrix()
-        m.postTranslate(-(touchEye * hw + shift), -vOff.toFloat())
+        m.postTranslate(-(touchEye * regionW() + dx), -dy.toFloat())
         m.postScale(1f / scale, 1f / scale)
         e.transform(m)
         val r = super.dispatchTouchEvent(e)
@@ -51,30 +50,22 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        if (!vr) {
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-            return
-        }
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
         setMeasuredDimension(w, h)
-        // Lay out on a larger "virtual" canvas, then shrink it to fill one eye exactly.
-        val cw = MeasureSpec.makeMeasureSpec((w / 2f / scale).toInt(), MeasureSpec.EXACTLY)
+        val rw = if (vr) w / 2f else w.toFloat()
+        val cw = MeasureSpec.makeMeasureSpec((rw / scale).toInt(), MeasureSpec.EXACTLY)
         val ch = MeasureSpec.makeMeasureSpec((h / scale).toInt(), MeasureSpec.EXACTLY)
         for (i in 0 until childCount) getChildAt(i).measure(cw, ch)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        if (!vr) {
-            super.dispatchDraw(canvas)
-            return
-        }
-        val hw = width / 2f
-        for (eye in 0..1) {
+        val rw = regionW()
+        val eyes = if (vr) 2 else 1
+        for (eye in 0 until eyes) {
             canvas.save()
-            canvas.clipRect(eye * hw, 0f, (eye + 1) * hw, height.toFloat())
-            val shift = if (eye == 0) sep else -sep
-            canvas.translate(eye * hw + shift, vOff.toFloat())
+            canvas.clipRect(eye * rw, 0f, (eye + 1) * rw, height.toFloat())
+            canvas.translate(eye * rw + off[eye * 2], off[eye * 2 + 1].toFloat())
             canvas.scale(scale, scale)
             super.dispatchDraw(canvas)
             canvas.restore()

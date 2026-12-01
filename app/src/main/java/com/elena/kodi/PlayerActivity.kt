@@ -309,9 +309,9 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun applyAll() {
         gl.configure(
             Prefs.vr, Prefs.vr3d, Cfg.ratioVals[Prefs.vrRatio.coerceIn(0, Cfg.ratioVals.size - 1)],
-            Prefs.vrZoom / 100f, Prefs.vrSep, Prefs.vrV, Prefs.aspect
+            Prefs.videoZoom(), Prefs.offsets(), Prefs.aspect
         )
-        vrc.configure(Prefs.vr, Prefs.vrUi / 100f, Prefs.vrSep, Prefs.vrV)
+        vrc.configure(Prefs.vr, Prefs.uiScale(), Prefs.offsets())
         applySubStyle()
     }
 
@@ -770,6 +770,12 @@ class PlayerActivity : Activity(), Player.Listener {
                 numberItem("VR video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
                 numberItem("Eye distance", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
                 numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
+                numberItem("Horizontal shift", -300, 300, 5, " px", { Prefs.vrH }, { Prefs.vrH = it }),
+                numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
+                numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
+                numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),
+                numberItem("Right eye: vertical", -150, 150, 1, " px", { Prefs.vrRy }, { Prefs.vrRy = it }),
+                numberItem("View zoom (VR off)", 50, 150, 5, "%", { Prefs.viewZoom }, { Prefs.viewZoom = it }),
                 numberItem("VR UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
                 actionItem("Subtitles…") { overlay.dismiss(); showSubMenu() },
                 actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },

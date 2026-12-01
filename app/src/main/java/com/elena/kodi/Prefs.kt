@@ -36,6 +36,23 @@ object Prefs {
     var vrZoom by IntPref("vrZoom", 100)
     var vrSep by IntPref("vrSep", 0)
     var vrV by IntPref("vrV", 0)
+    var vrH by IntPref("vrH", 0)
+    var vrLx by IntPref("vrLx", 0)
+    var vrLy by IntPref("vrLy", 0)
+    var vrRx by IntPref("vrRx", 0)
+    var vrRy by IntPref("vrRy", 0)
+    // View settings (used only when VR mode is OFF; never touches the VR values above)
+    var viewH by IntPref("viewH", 0)
+    var viewV by IntPref("viewV", 0)
+    var viewZoom by IntPref("viewZoom", 100)
+
+    /** Final per-eye offsets in px: [leftX, leftY, rightX, rightY]. Non-VR uses the left pair only. */
+    fun offsets(): IntArray =
+        if (vr) intArrayOf(vrSep + vrH + vrLx, vrV + vrLy, -vrSep + vrH + vrRx, vrV + vrRy)
+        else intArrayOf(viewH, viewV, viewH, viewV)
+
+    fun uiScale(): Float = (if (vr) vrUi else viewZoom) / 100f
+    fun videoZoom(): Float = (if (vr) vrZoom else viewZoom) / 100f
     var vrUi by IntPref("vrUi", 65)
     var aspect by IntPref("aspect", 0)
 

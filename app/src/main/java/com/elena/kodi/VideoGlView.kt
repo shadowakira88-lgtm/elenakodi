@@ -26,8 +26,7 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
     @Volatile private var input = 0
     @Volatile private var ratio = 0f
     @Volatile private var zoom = 1f
-    @Volatile private var sep = 0
-    @Volatile private var vOff = 0
+    @Volatile private var off = intArrayOf(0, 0, 0, 0)
     @Volatile private var fillMode = 0
     @Volatile private var vw = 0
     @Volatile private var vh = 0
@@ -42,13 +41,12 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
-    fun configure(vr: Boolean, input: Int, ratio: Float, zoom: Float, sep: Int, vOff: Int, fill: Int) {
+    fun configure(vr: Boolean, input: Int, ratio: Float, zoom: Float, off: IntArray, fill: Int) {
         this.vrOn = vr
         this.input = input
         this.ratio = if (vr) ratio else 0f
         this.zoom = zoom
-        this.sep = sep
-        this.vOff = vOff
+        this.off = off
         this.fillMode = fill
         requestRender()
     }
@@ -233,9 +231,9 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
             }
             dw *= zoom
             dh *= zoom
-            val shift = if (vrOn) (if (eye == 0) sep else -sep) else 0
-            val x = rx + (rwf - dw) / 2f + shift
-            val y = ry + (rhf - dh) / 2f + (if (vrOn) -vOff else 0)
+            val o = off
+            val x = rx + (rwf - dw) / 2f + o[eye * 2]
+            val y = ry + (rhf - dh) / 2f - o[eye * 2 + 1]
             GLES20.glScissor(rx, ry, rw, rh)
             GLES20.glViewport(x.toInt(), y.toInt(), dw.toInt().coerceAtLeast(1), dh.toInt().coerceAtLeast(1))
             GLES20.glUniform2f(uOff, uo, vo)
