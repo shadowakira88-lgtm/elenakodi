@@ -771,6 +771,7 @@ class PlayerActivity : Activity(), Player.Listener {
                 numberItem("Eye distance", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
                 numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
                 numberItem("Horizontal shift", -300, 300, 5, " px", { Prefs.vrH }, { Prefs.vrH = it }),
+                numberItem("System zoom (both eyes)", 50, 150, 5, "%", { Prefs.vrSys }, { Prefs.vrSys = it }),
                 numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
                 numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
                 numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),

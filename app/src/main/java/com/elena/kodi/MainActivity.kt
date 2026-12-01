@@ -133,11 +133,32 @@ class MainActivity : Activity() {
             swallowUp = 0
             return true
         }
-        if (e.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
-            if (e.action == KeyEvent.ACTION_UP) onBackPressed()
-            return true
+        val sa = SysKeymap.actionFor(e.keyCode)
+        if (sa != null) {
+            when (sa) {
+                SysAct.BACK -> {
+                    if (e.action == KeyEvent.ACTION_UP) onBackPressed()
+                    return true
+                }
+                SysAct.MENU -> {
+                    if (e.action == KeyEvent.ACTION_UP) goHome()
+                    return true
+                }
+                else -> {
+                    if (!SysKeymap.isCustom(sa) || sa.target == e.keyCode) return super.dispatchKeyEvent(e)
+                    return super.dispatchKeyEvent(
+                        KeyEvent(e.downTime, e.eventTime, e.action, sa.target, e.repeatCount, e.metaState)
+                    )
+                }
+            }
         }
+        if (SysKeymap.isDisabledDefault(e.keyCode)) return true
         return super.dispatchKeyEvent(e)
+    }
+
+    fun goHome() {
+        if (overlay.isOpen) overlay.dismiss()
+        while (stack.size > 1) pop()
     }
 
     // ---------------------------------------------------------- akses fail

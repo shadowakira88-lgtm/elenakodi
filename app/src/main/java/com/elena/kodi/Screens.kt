@@ -916,9 +916,30 @@ fun systemSettingsScreen(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("VR settings", "vr", "Eye distance, shifts, per-eye calibration, UI size, zoom, 3D format and aspect.", { act.push(vrPanel(act)) }),
         navRow("View settings", "interface", "Shift and zoom the picture without VR. Does not affect VR settings.", { act.push(viewPanel(act)) }),
+        navRow("Keypad mapping", "system", "Map D-pad, Confirm, Back and Menu for the app menus. Does not affect video controls.", { act.push(sysControlsPanel(act)) }),
         navRow("System update", "update", "Check for a new version and install it.", { act.push(updatePanel(act)) })
     )
     return PanelScreen(act, "System Settings", rows, "system", "")
+}
+
+fun sysControlsPanel(act: MainActivity): PanelScreen {
+    var panel: PanelScreen? = null
+    fun capture(a: SysAct) {
+        act.overlay.showMessage("Set: ${a.label}", "Press a button on the gamepad / keyboard…\n(Press Back to cancel)", null)
+        act.captureKey = { code ->
+            SysKeymap.set(a, code)
+            act.overlay.dismiss()
+            panel?.refreshAll()
+        }
+    }
+    val items = SysAct.values().map { a -> actionItem(a.label, { SysKeymap.nameOf(a) }) { capture(a) } } +
+        actionItem("Reset all to default") {
+            SysKeymap.resetAll()
+            panel?.refreshAll()
+        }
+    val p = PanelScreen(act, "Keypad mapping", items.map { PRow(it.title, item = it) }, "system", "Only for the app menus. Video playback keys are set in Kodi Settings → Player. Menu goes back to the Home screen.")
+    panel = p
+    return p
 }
 
 fun vrPanel(act: MainActivity): PanelScreen {
@@ -930,6 +951,7 @@ fun vrPanel(act: MainActivity): PanelScreen {
         numberItem("Horizontal shift", -300, 300, 5, " px", { Prefs.vrH }, { Prefs.vrH = it }),
         numberItem("UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
         numberItem("Video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
+        numberItem("System zoom (both eyes)", 50, 150, 5, "%", { Prefs.vrSys }, { Prefs.vrSys = it }),
         numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
         numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
         numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),

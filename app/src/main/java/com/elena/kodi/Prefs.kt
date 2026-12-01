@@ -37,6 +37,7 @@ object Prefs {
     var vrSep by IntPref("vrSep", 0)
     var vrV by IntPref("vrV", 0)
     var vrH by IntPref("vrH", 0)
+    var vrSys by IntPref("vrSys", 100)
     var vrLx by IntPref("vrLx", 0)
     var vrLy by IntPref("vrLy", 0)
     var vrRx by IntPref("vrRx", 0)
@@ -51,8 +52,8 @@ object Prefs {
         if (vr) intArrayOf(vrSep + vrH + vrLx, vrV + vrLy, -vrSep + vrH + vrRx, vrV + vrRy)
         else intArrayOf(viewH, viewV, viewH, viewV)
 
-    fun uiScale(): Float = (if (vr) vrUi else viewZoom) / 100f
-    fun videoZoom(): Float = (if (vr) vrZoom else viewZoom) / 100f
+    fun uiScale(): Float = if (vr) vrUi * vrSys / 10000f else viewZoom / 100f
+    fun videoZoom(): Float = if (vr) vrZoom * vrSys / 10000f else viewZoom / 100f
     var vrUi by IntPref("vrUi", 65)
     var aspect by IntPref("aspect", 0)
 
@@ -161,6 +162,63 @@ object Keymap {
             c < 0 -> "—"
             a.defaults.isEmpty() -> "(none)"
             else -> a.defaults.take(2).joinToString(" / ") { keyName(it) }
+        }
+    }
+}
+
+/** Keypad mapping for the app's own menus. Completely separate from the video player's Keymap. */
+enum class SysAct(val label: String, val target: Int, vararg val defaults: Int) {
+    UP("D-pad Up", KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_UP),
+    DOWN("D-pad Down", KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN),
+    LEFT("D-pad Left", KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_LEFT),
+    RIGHT("D-pad Right", KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT),
+    CONFIRM(
+        "Confirm", KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER
+    ),
+    BACK("Back", KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B),
+    MENU("Menu (go to Home)", KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU)
+}
+
+object SysKeymap {
+    private fun custom(a: SysAct): Int = Prefs.sp.getInt("skey_" + a.name, 0)
+
+    fun isCustom(a: SysAct) = custom(a) != 0
+
+    fun actionFor(code: Int): SysAct? {
+        for (a in SysAct.values()) if (custom(a) == code) return a
+        for (a in SysAct.values()) if (custom(a) == 0 && code in a.defaults) return a
+        return null
+    }
+
+    /** A default key whose action has been moved to another key: it must do nothing now. */
+    fun isDisabledDefault(code: Int): Boolean {
+        if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BACK) return false
+        return SysAct.values().any { code in it.defaults }
+    }
+
+    fun set(a: SysAct, code: Int) {
+        val e = Prefs.sp.edit()
+        for (o in SysAct.values()) if (o != a && custom(o) == code) e.putInt("skey_" + o.name, -1)
+        e.putInt("skey_" + a.name, code)
+        e.apply()
+    }
+
+    fun resetAll() {
+        val e = Prefs.sp.edit()
+        for (a in SysAct.values()) e.remove("skey_" + a.name)
+        e.apply()
+    }
+
+    private fun keyName(code: Int): String =
+        KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_").removePrefix("BUTTON_").replace('_', ' ')
+
+    fun nameOf(a: SysAct): String {
+        val c = custom(a)
+        return when {
+            c > 0 -> keyName(c)
+            c < 0 -> "—"
+            else -> a.defaults.distinct().take(2).joinToString(" / ") { keyName(it) }
         }
     }
 }
