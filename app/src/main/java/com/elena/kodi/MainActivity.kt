@@ -65,6 +65,16 @@ class MainActivity : Activity() {
 
     fun current(): Screen? = stack.lastOrNull()
 
+    fun depth(): Int = stack.size
+
+    @Suppress("DEPRECATION")
+    fun onBackPressedCompat() = onBackPressed()
+
+    fun showContext() {
+        if (overlay.isOpen) return
+        current()?.onContext()
+    }
+
     fun push(s: Screen) {
         stack.lastOrNull()?.let {
             it.saved = host.findFocus()
@@ -142,7 +152,7 @@ class MainActivity : Activity() {
                     return true
                 }
                 SysAct.MENU -> {
-                    if (e.action == KeyEvent.ACTION_UP) goHome()
+                    if (e.action == KeyEvent.ACTION_UP) showContext()
                     return true
                 }
                 else -> {

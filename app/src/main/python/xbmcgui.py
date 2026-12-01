@@ -163,6 +163,12 @@ class Dialog(object):
     def browse(self, *a, **k):
         return ""
 
+    def browseSingle(self, *a, **k):
+        return ""
+
+    def browseMultiple(self, *a, **k):
+        return []
+
     def textviewer(self, heading, text, usemono=False):
         if self._ui():
             self._ui().ok(str(heading), str(text))
@@ -225,3 +231,15 @@ def getCurrentWindowId():
 
 def getCurrentWindowDialogId():
     return 9999
+
+
+class ControlImage(Control):
+    pass
+
+
+class ControlLabel(Control):
+    pass
+
+
+class ControlButton(Control):
+    pass

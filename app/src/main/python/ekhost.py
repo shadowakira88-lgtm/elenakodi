@@ -658,7 +658,11 @@ def run(url):
         path = pu.path or "/"
         sys.argv = ["plugin://%s%s" % (aid, path), "1", ("?" + pu.query) if pu.query else "", "resume:false"]
         try:
-            runpy.run_path(script, run_name="__main__")
+            # NOT runpy.run_path: it overwrites sys.argv[0] with the script path, but Kodi addons
+            # build every item URL from sys.argv[0] (must stay plugin://addon.id/).
+            with open(script, "rb") as fh:
+                code = compile(fh.read(), script, "exec")
+            exec(code, {"__name__": "__main__", "__file__": script, "__builtins__": __builtins__})
         except SystemExit:
             pass
         except BaseException:

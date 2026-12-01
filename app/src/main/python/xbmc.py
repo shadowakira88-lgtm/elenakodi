@@ -9,6 +9,8 @@ LOGERROR = 3
 LOGFATAL = 4
 LOGNONE = 5
 LOGNOTICE = 1
+PLAYLIST_MUSIC = 0
+PLAYLIST_VIDEO = 1
 ISO_639_1 = 0
 ISO_639_2 = 1
 ENGLISH_NAME = 2
@@ -165,6 +167,8 @@ class Player(object):
                 ekhost.set_resolved(listitem)
             elif isinstance(item, str):
                 ekhost.STATE.resolved = item
+            elif hasattr(item, "_i") and item._i:
+                ekhost.STATE.resolved = item._i[0]
 
     def isPlaying(self):
         return False

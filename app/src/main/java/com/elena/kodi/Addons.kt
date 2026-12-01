@@ -244,11 +244,15 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
         val url = o.getString("url")
         val folder = o.getBoolean("folder")
         val thumb = o.optString("thumb", "")
+        val fan = o.optString("fanart", "")
+        val plotFull = o.optString("plot", "").replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), "")
         out.add(
             Entry(
-                label.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), ""),
-                o.optString("plot", "").take(90), "",
-                if (thumb.isNotEmpty()) "img:$thumb" else null, 0f
+                title = label.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), ""),
+                sub = plotFull.take(90),
+                thumb = if (thumb.isNotEmpty()) "img:$thumb" else null,
+                fanart = if (fan.isNotEmpty()) "img:$fan" else null,
+                plot = plotFull
             ) {
                 if (folder) act.push(pluginScreen(act, url, label)) else act.resolveAndPlay(url, label)
             }
@@ -261,7 +265,7 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
 fun pluginScreen(act: MainActivity, url: String, title: String): AsyncList =
     AsyncList(act, title.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), "")) {
         pluginEntries(act, JSONObject(Py.call("run", url)))
-    }
+    }.also { it.enableDetail() }
 
 fun addonSettings(act: MainActivity, id: String, name: String) {
     Thread {

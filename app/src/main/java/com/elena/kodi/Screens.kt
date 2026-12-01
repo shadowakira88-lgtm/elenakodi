@@ -12,6 +12,8 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.TextureView
+import android.widget.AdapterView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -30,6 +32,20 @@ abstract class Screen(val act: MainActivity) {
     open fun onHide() {}
     open fun onBack(): Boolean = false
     open fun focusTarget(): View? = null
+
+    /** Menu key / long-press: small options menu (like a right-click). */
+    open fun onContext() {
+        val labels = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        if (act.depth() > 1) {
+            labels.add("Go to Home")
+            acts.add { act.goHome() }
+            labels.add("Back")
+            acts.add { act.onBackPressedCompat() }
+        }
+        if (labels.isEmpty()) return
+        act.overlay.showChoice("Options", labels, -1) { i -> acts[i]() }
+    }
 }
 
 class Entry(
@@ -38,6 +54,12 @@ class Entry(
     val right: String = "",
     val thumb: String? = null,
     val progress: Float = 0f,
+    val poster: String? = null,
+    val fanart: String? = null,
+    val plot: String = "",
+    val videoPath: String? = null,
+    val ref: MetaRef? = null,
+    val menu: (() -> List<Pair<String, () -> Unit>>)? = null,
     val onClick: () -> Unit
 )
 
@@ -291,6 +313,13 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         }
     }
 
+    override fun onContext() {
+        val labels = listOf(if (Prefs.vr) "Turn VR Mode OFF" else "Turn VR Mode ON", "Check for updates")
+        act.overlay.showChoice("Options", labels, -1) { i ->
+            if (i == 0) setVr(!Prefs.vr) else act.checkUpdate(true)
+        }
+    }
+
     private fun setVr(on: Boolean) {
         Prefs.vr = on
         act.applyPrefs()
@@ -455,6 +484,21 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
     protected val list = KodiList(act)
     private var entries: List<Entry> = emptyList()
     private var focusedOnce = false
+    private var detailOn = false
+
+    private val fanartIv = ImageView(act)
+    private val scrim = View(act)
+    private val col = LinearLayout(act)
+    private val left = LinearLayout(act)
+    private val posterIv = ImageView(act)
+    private val previewBox = FrameLayout(act)
+    private val previewTex = TextureView(act)
+    private val dTitle = tv(act, "", 18f, Col.ACCENT, true)
+    private val dInfo = tv(act, "", 13f, Col.DIM)
+    private val dPlot = tv(act, "", 13f, Col.TEXT)
+    private var previewer: PreviewPlayer? = null
+    private var pendingPreview: Runnable? = null
+    private var selGen = 0
 
     private val adapter = object : BaseAdapter() {
         override fun getCount(): Int = entries.size
@@ -471,7 +515,13 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
 
     init {
         root.setBackgroundColor(Color.BLACK)
-        val col = LinearLayout(act)
+        fanartIv.scaleType = ImageView.ScaleType.CENTER_CROP
+        fanartIv.visibility = View.GONE
+        root.addView(fanartIv, FrameLayout.LayoutParams(MATCH, MATCH))
+        scrim.setBackgroundColor(Color.parseColor("#B3000000"))
+        scrim.visibility = View.GONE
+        root.addView(scrim, FrameLayout.LayoutParams(MATCH, MATCH))
+
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(act.dp(110), act.dp(10), act.dp(110), act.dp(10))
         col.addView(logoView(act, 56))
@@ -483,10 +533,62 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         subTv.ellipsize = TextUtils.TruncateAt.MIDDLE
         subTv.setPadding(0, 0, 0, act.dp(8))
         col.addView(subTv, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        val body = LinearLayout(act)
+        body.orientation = LinearLayout.HORIZONTAL
+        left.orientation = LinearLayout.VERTICAL
+        left.visibility = View.GONE
+        left.setPadding(0, 0, act.dp(14), 0)
+        val top = LinearLayout(act)
+        top.orientation = LinearLayout.HORIZONTAL
+        posterIv.scaleType = ImageView.ScaleType.CENTER_CROP
+        posterIv.setBackgroundColor(Color.parseColor("#22FFFFFF"))
+        roundClip(posterIv, act.dp(4))
+        top.addView(posterIv, LinearLayout.LayoutParams(act.dp(104), act.dp(156)))
+        previewBox.setBackgroundColor(Color.BLACK)
+        previewBox.visibility = View.GONE
+        roundClip(previewBox, act.dp(4))
+        previewBox.addView(previewTex, FrameLayout.LayoutParams(MATCH, MATCH))
+        top.addView(previewBox, LinearLayout.LayoutParams(act.dp(168), act.dp(95)).also { it.leftMargin = act.dp(10) })
+        left.addView(top, LinearLayout.LayoutParams(WRAP, WRAP))
+        dTitle.maxLines = 2
+        dTitle.ellipsize = TextUtils.TruncateAt.END
+        left.addView(dTitle, LinearLayout.LayoutParams(MATCH, WRAP).also { it.topMargin = act.dp(8) })
+        dInfo.maxLines = 2
+        dInfo.ellipsize = TextUtils.TruncateAt.END
+        left.addView(dInfo, LinearLayout.LayoutParams(MATCH, WRAP))
+        dPlot.maxLines = 5
+        dPlot.ellipsize = TextUtils.TruncateAt.END
+        left.addView(dPlot, LinearLayout.LayoutParams(MATCH, WRAP).also { it.topMargin = act.dp(4) })
+        body.addView(left, LinearLayout.LayoutParams(0, MATCH, 0.42f))
+
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ -> entries.getOrNull(pos)?.let { it.onClick() } }
-        col.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        list.setOnItemLongClickListener { _, _, pos, _ ->
+            list.setSelection(pos)
+            onContext()
+            true
+        }
+        list.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                updateDetail(pos)
+            }
+
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        body.addView(list, LinearLayout.LayoutParams(0, MATCH, 1f))
+        col.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+
+    /** Fan-art background + poster/details panel + mini video preview (like a Kodi media view). */
+    fun enableDetail(): ListScreen {
+        detailOn = true
+        left.visibility = View.VISIBLE
+        (list.layoutParams as LinearLayout.LayoutParams).weight = 0.58f
+        list.requestLayout()
+        col.setPadding(act.dp(40), act.dp(8), act.dp(40), act.dp(8))
+        return this
     }
 
     fun reload() {
@@ -494,6 +596,116 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         entries = provider()
         adapter.notifyDataSetChanged()
         if (keep in entries.indices) list.setSelection(keep)
+        if (detailOn) list.post { refreshDetail() }
+    }
+
+    fun refreshDetail() {
+        updateDetail(list.selectedItemPosition.coerceAtLeast(0))
+    }
+
+    private fun showPoster(key: String?, g: Int) {
+        if (key == null) {
+            posterIv.setImageDrawable(null)
+            return
+        }
+        val c = Thumbs.peek(key)
+        if (c != null) {
+            posterIv.setImageBitmap(c)
+        } else {
+            posterIv.setImageDrawable(null)
+            Thumbs.load(key, { g == selGen }) { b -> if (b != null && g == selGen) posterIv.setImageBitmap(b) }
+        }
+    }
+
+    private fun showFanart(key: String?, g: Int) {
+        if (key == null || !key.startsWith("img:")) {
+            fanartIv.visibility = View.GONE
+            scrim.visibility = View.GONE
+            return
+        }
+        val c = Thumbs.peek(key, 1100)
+        if (c != null) {
+            fanartIv.setImageBitmap(c)
+            fanartIv.visibility = View.VISIBLE
+            scrim.visibility = View.VISIBLE
+        } else {
+            Thumbs.load(key, { g == selGen }, 1100) { b ->
+                if (b != null && g == selGen) {
+                    fanartIv.setImageBitmap(b)
+                    fanartIv.visibility = View.VISIBLE
+                    scrim.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    private fun stopPreview() {
+        pendingPreview?.let { act.ui.removeCallbacks(it) }
+        pendingPreview = null
+        previewer?.stop()
+        previewBox.visibility = View.GONE
+    }
+
+    private fun updateDetail(pos: Int) {
+        if (!detailOn) return
+        val e = entries.getOrNull(pos) ?: return
+        val g = ++selGen
+        stopPreview()
+        dTitle.text = e.title
+        dInfo.text = e.sub
+        dPlot.text = e.plot
+        showPoster(e.poster ?: e.thumb, g)
+        showFanart(e.fanart, g)
+        val ref = e.ref
+        if (ref != null && Prefs.metaOn) {
+            Meta.lookupAsync(act, ref) { m ->
+                if (m != null && g == selGen) {
+                    dTitle.text = if (m.year.isNotEmpty()) "${m.title} (${m.year})" else m.title
+                    val l = m.line()
+                    if (l.isNotEmpty()) dInfo.text = l
+                    if (m.plot.isNotEmpty()) dPlot.text = m.plot
+                    if (m.poster != null) showPoster(m.poster, g)
+                    if (m.fanart != null) showFanart(m.fanart, g)
+                }
+            }
+        }
+        val vp = e.videoPath
+        if (vp != null && Prefs.preview && vp.startsWith("/")) {
+            val r = Runnable {
+                if (g == selGen) {
+                    previewBox.visibility = View.VISIBLE
+                    val pp = previewer ?: PreviewPlayer(act, previewTex).also { previewer = it }
+                    pp.start(vp, Prefs.previewSegs, Prefs.previewSecs)
+                }
+            }
+            pendingPreview = r
+            act.ui.postDelayed(r, 800)
+        }
+    }
+
+    override fun onContext() {
+        val e = entries.getOrNull(list.selectedItemPosition)
+        val labels = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        if (e != null) {
+            val m = e.menu?.invoke()
+            if (m != null) {
+                for ((l, a) in m) {
+                    labels.add(l)
+                    acts.add(a)
+                }
+            } else {
+                labels.add("Open")
+                acts.add(e.onClick)
+            }
+        }
+        labels.add("Refresh list")
+        acts.add { reload() }
+        if (act.depth() > 1) {
+            labels.add("Go to Home")
+            acts.add { act.goHome() }
+        }
+        act.overlay.showChoice(e?.title ?: "Options", labels, -1) { i -> acts[i]() }
     }
 
     override fun onShow() {
@@ -504,35 +716,72 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         }
     }
 
+    override fun onHide() {
+        stopPreview()
+        previewer?.release()
+        previewer = null
+    }
+
     override fun focusTarget(): View? = list
 }
 
-fun videoEntries(act: MainActivity, vids: List<VideoItem>): List<Entry> {
+fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true): List<Entry> {
     val paths = vids.map { it.path }
+    val perDir = vids.groupingBy { File(it.path).parent ?: "" }.eachCount()
     return vids.mapIndexed { i, v ->
         val h = History.get(v.path)
         val prog = if (h != null && h.dur > 0) h.pos.toFloat() / h.dur else 0f
         val date = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(v.modified))
+        val name = v.name.substringBeforeLast('.')
+        val parent = File(v.path).parent
+        val ref = if (meta) MetaRef(name, false, parent, perDir[parent ?: ""] == 1, v.path) else null
         Entry(
-            v.name.substringBeforeLast('.'),
-            fmtSize(v.size) + " · " + date,
-            if (h != null && h.pos > 5000) fmtTime(h.pos) else "",
-            v.path,
-            prog
+            title = name,
+            sub = fmtSize(v.size) + " · " + date,
+            right = if (h != null && h.pos > 5000) fmtTime(h.pos) else "",
+            thumb = v.path,
+            progress = prog,
+            videoPath = v.path,
+            ref = ref,
+            menu = {
+                val l = ArrayList<Pair<String, () -> Unit>>()
+                l.add(Pair("Play") { act.playPaths(paths, i) })
+                l.add(Pair("Information") {
+                    val cur = History.get(v.path)
+                    act.overlay.showMessage(
+                        name,
+                        "File: ${v.path}\nSize: ${fmtSize(v.size)}\nModified: $date" +
+                            (if (cur != null && cur.dur > 0) "\nResume: ${fmtTime(cur.pos)} / ${fmtTime(cur.dur)}" else "")
+                    )
+                })
+                if (ref != null) {
+                    l.add(Pair("Refresh details & fan art") {
+                        Meta.forget(act, ref)
+                        (act.current() as? ListScreen)?.refreshDetail()
+                    })
+                }
+                if (h != null) {
+                    l.add(Pair("Clear resume point") {
+                        History.remove(v.path)
+                        (act.current() as? ListScreen)?.reload()
+                    })
+                }
+                l
+            }
         ) { act.playPaths(paths, i) }
     }
 }
 
-fun videoListScreen(act: MainActivity, title: String, vids: List<VideoItem>): ListScreen =
+fun videoListScreen(act: MainActivity, title: String, vids: List<VideoItem>, meta: Boolean = true): ListScreen =
     ListScreen(act, title) {
         if (vids.isEmpty()) listOf(Entry("No videos found", "Check the folder in Settings → Media") {})
-        else videoEntries(act, vids)
-    }
+        else videoEntries(act, vids, meta)
+    }.enableDetail()
 
 /** Movies: flat list of all videos. TV shows: grouped by sub-folder (series). */
 fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: String): ListScreen {
     if (kind != "tv") {
-        return ListScreen(act, name) { videoEntries(act, MediaDirs.videos(path)) }
+        return ListScreen(act, name) { videoEntries(act, MediaDirs.videos(path)) }.enableDetail()
     }
     return ListScreen(act, name) {
         val vids = MediaDirs.videos(path)
@@ -548,14 +797,19 @@ fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: Strin
             val out = ArrayList<Entry>()
             for (s in series) {
                 val eps = groups.getValue(s)
-                out.add(Entry(s, "${eps.size} episodes") { act.push(videoListScreen(act, s, eps)) })
+                out.add(
+                    Entry(
+                        title = s, sub = "${eps.size} episodes", videoPath = eps.first().path,
+                        ref = MetaRef(s, true, base + s, true, null)
+                    ) { act.push(videoListScreen(act, s, eps, false)) }
+                )
             }
             groups[""]?.let { loose ->
                 out.add(Entry("Other videos", "${loose.size} videos") { act.push(videoListScreen(act, "Other videos", loose)) })
             }
             out
         }
-    }
+    }.enableDetail()
 }
 
 fun recentScreen(act: MainActivity): ListScreen = ListScreen(act, "Recent") {
@@ -849,9 +1103,21 @@ fun mediaPanel(act: MainActivity): PanelScreen {
 fun interfacePanel(act: MainActivity): PanelScreen {
     val rows = listOf(
         PRow("Menu text size", item = choiceItem("Menu text size", listOf("Small", "Medium", "Large"), { Prefs.menuSize }, { Prefs.menuSize = it })),
-        PRow("Thumbnails", item = toggleItem("Show thumbnails in lists", { Prefs.thumbs }, { Prefs.thumbs = it }))
+        PRow("Thumbnails", item = toggleItem("Show thumbnails in lists", { Prefs.thumbs }, { Prefs.thumbs = it })),
+        PRow("Details", item = toggleItem("Download details & fan art (online)", { Prefs.metaOn }, { Prefs.metaOn = it })),
+        PRow("TMDB", item = actionItem("TMDB API key (optional, better results)", { if (Prefs.tmdbKey.isEmpty()) "not set" else "set" }) {
+            act.promptText("TMDB API key (v3 key or v4 token)", Prefs.tmdbKey) { Prefs.tmdbKey = it }
+        }),
+        PRow("TMDB", item = actionItem("Remove TMDB key") { Prefs.tmdbKey = "" }),
+        PRow("Preview", item = toggleItem("Mini video preview on highlight", { Prefs.preview }, { Prefs.preview = it })),
+        PRow("Preview", item = numberItem("Preview: places in the video", 4, 10, 1, "", { Prefs.previewSegs }, { Prefs.previewSegs = it })),
+        PRow("Preview", item = numberItem("Preview: seconds per place", 1, 5, 1, " sec", { Prefs.previewSecs }, { Prefs.previewSecs = it })),
+        PRow("Cache", item = actionItem("Clear downloaded details & fan art") {
+            Meta.clearAll(act)
+            act.overlay.showMessage("Done", "Downloaded details and fan art were cleared.")
+        })
     )
-    return PanelScreen(act, "Interface", rows, "interface", "Menu text size and thumbnails.")
+    return PanelScreen(act, "Interface", rows, "interface", "Thumbnails, details and fan art, and the mini video preview when a video is highlighted. Details come from local files (poster.jpg, fanart.jpg, .nfo) first, then online.")
 }
 
 fun playerPanel(act: MainActivity): PanelScreen {

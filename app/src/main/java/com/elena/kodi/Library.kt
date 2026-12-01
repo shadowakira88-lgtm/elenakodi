@@ -98,18 +98,21 @@ object Library {
 }
 
 object Thumbs {
-    private val cache = LruCache<String, Bitmap>(80)
+    private val cache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
     private val exec = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
 
-    fun peek(path: String): Bitmap? = cache.get(path)
+    fun peek(path: String, w: Int = 400): Bitmap? = cache.get(if (w == 400) path else "$path@$w")
 
-    fun load(path: String, wanted: () -> Boolean, cb: (Bitmap?) -> Unit) {
+    fun load(path: String, wanted: () -> Boolean, w: Int = 400, cb: (Bitmap?) -> Unit) {
+        val ck = if (w == 400) path else "$path@$w"
         val isImg = path.startsWith("img:")
         if (!isImg && (path.startsWith("http") || path.startsWith("content:"))) return
         exec.execute {
             if (!wanted()) return@execute
-            var bmp: Bitmap? = cache.get(path)
+            var bmp: Bitmap? = cache.get(ck)
             if (bmp == null && isImg) {
                 try {
                     val src = path.substring(4)
@@ -123,11 +126,11 @@ object Thumbs {
                         c.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
                     }
                     if (raw != null) {
-                        val w = 400
-                        val h = (raw.height * w / raw.width.toFloat()).toInt().coerceAtLeast(1)
-                        val s = Bitmap.createScaledBitmap(raw, w, h, true)
+                        val tw = if (raw.width < w) raw.width else w
+                        val h = (raw.height * tw / raw.width.toFloat()).toInt().coerceAtLeast(1)
+                        val s = Bitmap.createScaledBitmap(raw, tw, h, true)
                         if (s !== raw) raw.recycle()
-                        cache.put(path, s)
+                        cache.put(ck, s)
                         bmp = s
                     }
                 } catch (e: Exception) {

@@ -13,6 +13,13 @@ class BoolPref(private val key: String, private val def: Boolean) {
     }
 }
 
+class StrPref(private val key: String, private val def: String) {
+    operator fun getValue(t: Any?, p: KProperty<*>): String = Prefs.sp.getString(key, def) ?: def
+    operator fun setValue(t: Any?, p: KProperty<*>, v: String) {
+        Prefs.sp.edit().putString(key, v).apply()
+    }
+}
+
 class IntPref(private val key: String, private val def: Int) {
     operator fun getValue(t: Any?, p: KProperty<*>): Int = Prefs.sp.getInt(key, def)
     operator fun setValue(t: Any?, p: KProperty<*>, v: Int) {
@@ -37,6 +44,11 @@ object Prefs {
     var vrSep by IntPref("vrSep", 0)
     var vrV by IntPref("vrV", 0)
     var osdNav by BoolPref("osdNav", true)
+    var metaOn by BoolPref("metaOn", true)
+    var preview by BoolPref("preview", true)
+    var previewSegs by IntPref("previewSegs", 6)
+    var previewSecs by IntPref("previewSecs", 2)
+    var tmdbKey by StrPref("tmdbKey", "")
     var vrH by IntPref("vrH", 0)
     var vrSys by IntPref("vrSys", 100)
     var vrBoxW by IntPref("vrBoxW", 100)
@@ -184,7 +196,7 @@ enum class SysAct(val label: String, val target: Int, vararg val defaults: Int) 
         KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER
     ),
     BACK("Back", KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_BUTTON_B),
-    MENU("Menu (go to Home)", KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU)
+    MENU("Menu (options, like right-click)", KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU)
 }
 
 object SysKeymap {
@@ -266,6 +278,11 @@ object History {
     }
 
     fun get(path: String): E? = load().firstOrNull { it.path == path }
+
+    fun remove(path: String) {
+        load().removeAll { it.path == path }
+        save()
+    }
 
     fun recent(n: Int): List<E> = load().take(n)
 
