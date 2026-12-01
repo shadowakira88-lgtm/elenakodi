@@ -97,6 +97,10 @@ class PyUi {
     fun status(msg: String) {
         a().ui.post { a().statusUpdater?.invoke(msg) }
     }
+
+    fun progress(pct: Int, msg: String) {
+        a().ui.post { a().progressUpdater?.invoke(pct, msg) }
+    }
 }
 
 class AsyncList(act: MainActivity, title: String, private val loader: () -> List<Entry>) :

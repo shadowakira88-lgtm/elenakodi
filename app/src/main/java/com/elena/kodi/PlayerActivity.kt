@@ -52,6 +52,8 @@ class PlayerActivity : Activity(), Player.Listener {
     private lateinit var clockTv: TextView
     private lateinit var endsTv: TextView
     private lateinit var playTv: TextView
+    private var osdNav = false
+    private var swallowUp = 0
     private lateinit var pauseTv: TextView
     private lateinit var curTv: TextView
     private lateinit var durTv: TextView
@@ -149,9 +151,12 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun touchBtn(label: String, run: () -> Unit): TextView {
         val t = tv(this, label, 15f, Col.TEXT, true)
         t.setPadding(dp(14), dp(7), dp(14), dp(7))
-        t.background = rounded(Color.parseColor("#F20B0F16"), dp(10).toFloat(), Col.ACCENT, dp(2))
+        val sl = android.graphics.drawable.StateListDrawable()
+        sl.addState(intArrayOf(android.R.attr.state_focused), rounded(Color.BLACK, dp(10).toFloat(), Color.WHITE, dp(3)))
+        sl.addState(intArrayOf(), rounded(Color.parseColor("#F20B0F16"), dp(10).toFloat(), Col.ACCENT, dp(2)))
+        t.background = sl
         t.isClickable = true
-        t.isFocusable = false
+        t.isFocusable = true
         t.setOnClickListener {
             run()
             showOsd(true)
@@ -244,6 +249,7 @@ class PlayerActivity : Activity(), Player.Listener {
         curTv = tv(this, "00:00", 15f)
         durTv = tv(this, "-00:00", 15f)
         seek = SeekBarView(this)
+        seek.isFocusable = true
         seek.onSeek = { f ->
             val p = player
             if (p != null && p.duration != C.TIME_UNSET) p.seekTo((f * p.duration).toLong())
@@ -294,11 +300,36 @@ class PlayerActivity : Activity(), Player.Listener {
         bottomBar.visibility = View.VISIBLE
         updateOsd()
         ui.removeCallbacks(hideRun)
-        if (autoHide && player?.isPlaying == true) ui.postDelayed(hideRun, 4000)
+        if (autoHide && player?.isPlaying == true) ui.postDelayed(hideRun, if (osdNav) 8000 else 4000)
+    }
+
+    private fun enterNav() {
+        osdNav = true
+        showOsd(true)
+        playTv.requestFocusFromTouch()
+    }
+
+    private fun exitNav() {
+        hideOsd()
+    }
+
+    private fun navKey(e: KeyEvent, t: Int): Boolean {
+        if (e.action == KeyEvent.ACTION_DOWN) showOsd(true)
+        if ((t == KeyEvent.KEYCODE_DPAD_LEFT || t == KeyEvent.KEYCODE_DPAD_RIGHT) && seek.isFocused) {
+            if (e.action == KeyEvent.ACTION_DOWN) {
+                seekBy((if (t == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1) * Prefs.seekSmall * 1000L)
+            }
+            return true
+        }
+        val handled = super.dispatchKeyEvent(KeyEvent(e.downTime, e.eventTime, e.action, t, e.repeatCount, e.metaState))
+        if (!handled && e.action == KeyEvent.ACTION_DOWN && t != KeyEvent.KEYCODE_DPAD_CENTER) moveFocus(t)
+        return true
     }
 
     private fun hideOsd() {
         osdOn = false
+        osdNav = false
+        currentFocus?.clearFocus()
         topBar.visibility = View.GONE
         bottomBar.visibility = View.GONE
         ui.removeCallbacks(hideRun)
@@ -914,14 +945,43 @@ class PlayerActivity : Activity(), Player.Listener {
             return super.dispatchKeyEvent(e)
         }
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
-        val a = Keymap.actionFor(e.keyCode) ?: return super.dispatchKeyEvent(e)
+        if (e.action == KeyEvent.ACTION_UP && swallowUp == e.keyCode) {
+            swallowUp = 0
+            return true
+        }
+        val a = Keymap.actionFor(e.keyCode)
+        val media = e.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || e.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+            e.keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
+        val confirm = a == Act.PLAY_PAUSE && !media
+        if (osdOn && osdNav) {
+            if (a == Act.EXIT) {
+                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) exitNav()
+                return true
+            }
+            val t = when {
+                confirm -> KeyEvent.KEYCODE_DPAD_CENTER
+                a == Act.SEEK_BACK -> KeyEvent.KEYCODE_DPAD_LEFT
+                a == Act.SEEK_FWD -> KeyEvent.KEYCODE_DPAD_RIGHT
+                a == Act.SEEK_FWD_BIG -> KeyEvent.KEYCODE_DPAD_UP
+                a == Act.SEEK_BACK_BIG -> KeyEvent.KEYCODE_DPAD_DOWN
+                else -> 0
+            }
+            if (t != 0) return navKey(e, t)
+        } else if (confirm && Prefs.osdNav) {
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) {
+                enterNav()
+                swallowUp = e.keyCode
+            }
+            return true
+        }
+        if (a == null) return super.dispatchKeyEvent(e)
         if (e.action == KeyEvent.ACTION_DOWN) handleAct(a, e.repeatCount)
         return true
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (overlay.isOpen) overlay.dismiss() else finish()
+        if (overlay.isOpen) overlay.dismiss() else if (osdNav) exitNav() else finish()
     }
 
     // ------------------------------------------------------------ kitar hayat

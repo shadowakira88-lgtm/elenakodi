@@ -173,6 +173,11 @@ class SeekBarView(c: Context) : View(c) {
     var onSeek: ((Float) -> Unit)? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         val h = height.toFloat()
         val w = width.toFloat()
@@ -183,6 +188,13 @@ class SeekBarView(c: Context) : View(c) {
         p.color = Col.ACCENT
         canvas.drawRoundRect(0f, cy - th / 2, w * progress, cy + th / 2, th, th, p)
         canvas.drawCircle(w * progress, cy, context.dp(7).toFloat(), p)
+        if (isFocused) {
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = context.dp(2).toFloat()
+            p.color = Color.WHITE
+            canvas.drawCircle(w * progress, cy, context.dp(11).toFloat(), p)
+            p.style = Paint.Style.FILL
+        }
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -411,5 +423,64 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         open(title, sc)
         if (btn != null) btn.post { btn.requestFocusFromTouch() }
         return { s -> m.text = s }
+    }
+
+    /** Message + percentage bar. Returns an updater (percent, text; empty text keeps the old one). */
+    fun showProgress(title: String, text: String = "Starting…"): (Int, String) -> Unit {
+        val col = LinearLayout(ctx)
+        col.orientation = LinearLayout.VERTICAL
+        val m = tv(ctx, text, 16f)
+        m.setPadding(ctx.dp(6), ctx.dp(4), ctx.dp(6), ctx.dp(12))
+        col.addView(m)
+        val bar = PercentBar(ctx)
+        col.addView(bar, LinearLayout.LayoutParams(MATCH, ctx.dp(28)))
+        val sc = MaxHeightScroll(ctx, maxH())
+        sc.addView(col)
+        open(title, sc)
+        return { pct, s ->
+            bar.pct = pct
+            if (s.isNotEmpty()) m.text = s
+        }
+    }
+}
+
+
+/** Move focus by hand for synthesized D-pad keys (the framework only does this for real key events). */
+fun android.app.Activity.moveFocus(keyCode: Int): Boolean {
+    val dir = when (keyCode) {
+        android.view.KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+        android.view.KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+        android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+        else -> return false
+    }
+    val cur = currentFocus
+    if (cur == null) return window.decorView.requestFocus()
+    val next = cur.focusSearch(dir) ?: return false
+    return next.requestFocus(dir) || next.requestFocusFromTouch()
+}
+
+class PercentBar(c: Context) : View(c) {
+    var pct = 0
+        set(v) {
+            field = v.coerceIn(0, 100)
+            invalidate()
+        }
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val r = context.dp(6).toFloat()
+        p.style = Paint.Style.FILL
+        p.color = Color.parseColor("#33FFFFFF")
+        canvas.drawRoundRect(0f, 0f, w, h, r, r, p)
+        p.color = Col.ACCENT
+        canvas.drawRoundRect(0f, 0f, w * pct / 100f, h, r, r, p)
+        p.color = Color.WHITE
+        p.textAlign = Paint.Align.CENTER
+        p.textSize = context.dp(14).toFloat()
+        p.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        canvas.drawText("$pct%", w / 2f, h / 2f + p.textSize / 3f, p)
     }
 }

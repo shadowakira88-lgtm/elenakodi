@@ -59,6 +59,14 @@ def status(msg):
         pass
 
 
+def progress(pct, msg=""):
+    try:
+        if UI is not None:
+            UI.progress(int(max(0, min(100, pct))), str(msg))
+    except Exception:
+        pass
+
+
 def addons_dir():
     return os.path.join(ROOT, "addons")
 
@@ -69,10 +77,22 @@ def data_dir(aid):
     return p
 
 
-def http_get(url, timeout=40):
+def http_get(url, timeout=40, cb=None):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read()
+        try:
+            total = int(r.headers.get("Content-Length") or 0)
+        except Exception:
+            total = 0
+        buf = bytearray()
+        while True:
+            chunk = r.read(65536)
+            if not chunk:
+                break
+            buf += chunk
+            if cb and total:
+                cb(min(1.0, len(buf) / float(total)))
+        data = bytes(buf)
     if data[:2] == b"\x1f\x8b":
         data = gzip.decompress(data)
     return data
@@ -237,7 +257,7 @@ def list_repo_addons(repo_id, mode):
 
 # ---------------------------------------------------------------- pasang
 
-def _install_zip(data):
+def _install_zip(data, cb=None):
     z = zipfile.ZipFile(io.BytesIO(data))
     names = z.namelist()
     top = None
@@ -252,7 +272,9 @@ def _install_zip(data):
     if os.path.isdir(target):
         shutil.rmtree(target)
     base = os.path.realpath(addons_dir())
-    for n in names:
+    for i, n in enumerate(names):
+        if cb and i % 20 == 0:
+            cb(i / float(max(1, len(names))))
         dest = os.path.realpath(os.path.join(base, n))
         if not dest.startswith(base + os.sep):
             continue
@@ -281,39 +303,56 @@ def _find_in_repos(aid):
     return best
 
 
-def _install(aid, msgs):
+def _install(aid, msgs, lo=0.0, hi=100.0):
     if aid.startswith(SKIP_PREFIX):
         return
     if os.path.isdir(os.path.join(addons_dir(), aid)):
         return
+    span = hi - lo
+    progress(lo + span * 0.02, "Searching repositories for %s…" % aid)
     found = _find_in_repos(aid)
     if not found:
         msgs.append("Not found in repo: " + aid)
         return
     a, r = found
-    status("Downloading %s %s…" % (aid, a["version"]))
+    label = "%s %s" % (aid, a["version"])
     url = "%s/%s/%s-%s.zip" % (r["datadir"].rstrip("/"), aid, aid, a["version"])
-    _install_zip(http_get(url, timeout=180))
+    progress(lo + span * 0.05, "Downloading %s…" % label)
+    data = http_get(url, 180, lambda f: progress(lo + span * (0.05 + 0.5 * f), "Downloading %s…" % label))
+    _install_zip(data, lambda f: progress(lo + span * (0.55 + 0.1 * f), "Installing %s…" % label))
     msgs.append("Installed: %s %s" % (aid, a["version"]))
-    _install_deps(aid, msgs)
+    _install_deps(aid, msgs, lo + span * 0.65, hi)
+    progress(hi)
 
 
-def _install_deps(aid, msgs):
+def _install_deps(aid, msgs, lo=0.0, hi=100.0):
     info = installed_info(aid)
     if not info:
         return
+    deps = []
     for d in info["deps"]:
-        if d["optional"] or not d["id"]:
+        if d["optional"] or not d["id"] or d["id"].startswith(SKIP_PREFIX):
             continue
-        _install(d["id"], msgs)
+        if os.path.isdir(os.path.join(addons_dir(), d["id"])):
+            continue
+        deps.append(d["id"])
+    if not deps:
+        progress(hi)
+        return
+    step = (hi - lo) / len(deps)
+    for i, did in enumerate(deps):
+        _install(did, msgs, lo + i * step, lo + (i + 1) * step)
+    progress(hi)
 
 
 def install(aid):
     msgs = []
     try:
-        _install(aid, msgs)
+        progress(0, "Starting…")
+        _install(aid, msgs, 0, 100)
         if not msgs:
             msgs.append("Already installed: " + aid)
+        progress(100, "Done")
     except Exception as e:
         msgs.append("Error: %s" % e)
     return json.dumps({"messages": msgs})
@@ -322,14 +361,16 @@ def install(aid):
 def install_zip_file(path):
     msgs = []
     try:
+        progress(3, "Reading zip…")
         with open(path, "rb") as f:
             data = f.read()
-        aid = _install_zip(data)
+        aid = _install_zip(data, lambda f: progress(10 + 60 * f, "Installing…"))
         msgs.append("Installed: " + aid)
-        _install_deps(aid, msgs)
+        _install_deps(aid, msgs, 70, 100)
         info = installed_info(aid)
         if info and info["kind"] == "repo":
             msgs.append("Repo registered. Open Add-ons → Install from repository.")
+        progress(100, "Done")
     except Exception as e:
         msgs.append("Error: %s" % e)
     return json.dumps({"messages": msgs})
@@ -338,14 +379,15 @@ def install_zip_file(path):
 def install_zip_url(url):
     msgs = []
     try:
-        status("Downloading zip…")
-        data = http_get(url, timeout=180)
-        aid = _install_zip(data)
+        progress(0, "Downloading zip…")
+        data = http_get(url, 180, lambda f: progress(f * 60, "Downloading zip…"))
+        aid = _install_zip(data, lambda f: progress(60 + 25 * f, "Installing…"))
         msgs.append("Installed: " + aid)
-        _install_deps(aid, msgs)
+        _install_deps(aid, msgs, 85, 100)
         info = installed_info(aid)
         if info and info["kind"] == "repo":
-            msgs.append("Repo registered. Open Addons → Install from repository.")
+            msgs.append("Repo registered. Open Add-ons → Install from repository.")
+        progress(100, "Done")
     except Exception as e:
         msgs.append("Error: %s" % e)
     return json.dumps({"messages": msgs})

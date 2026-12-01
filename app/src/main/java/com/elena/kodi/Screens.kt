@@ -866,6 +866,7 @@ fun playerPanel(act: MainActivity): PanelScreen {
         toggleItem("Outline / shadow", { Prefs.subOutline }, { Prefs.subOutline = it }),
         numberItem("Subtitle position from bottom", 0, 40, 2, "%", { Prefs.subPos }, { Prefs.subPos = it }),
         choiceItem("Subtitle encoding (if not UTF-8)", Cfg.encLabels, { Prefs.subEnc }, { Prefs.subEnc = it }),
+        toggleItem("Confirm opens OSD controls (keypad)", { Prefs.osdNav }, { Prefs.osdNav = it }),
         toggleItem("Resume from last position", { Prefs.resume }, { Prefs.resume = it }),
         numberItem("Small seek", 5, 60, 5, " sec", { Prefs.seekSmall }, { Prefs.seekSmall = it }),
         numberItem("Big seek", 30, 300, 10, " sec", { Prefs.seekBig }, { Prefs.seekBig = it }),

@@ -36,6 +36,7 @@ object Prefs {
     var vrZoom by IntPref("vrZoom", 100)
     var vrSep by IntPref("vrSep", 0)
     var vrV by IntPref("vrV", 0)
+    var osdNav by BoolPref("osdNav", true)
     var vrH by IntPref("vrH", 0)
     var vrSys by IntPref("vrSys", 100)
     var vrBoxW by IntPref("vrBoxW", 100)

@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     var captureKey: ((Int) -> Unit)? = null
     var updateChecked = false
     var statusUpdater: ((String) -> Unit)? = null
+    var progressUpdater: ((Int, String) -> Unit)? = null
     private var swallowUp = 0
     private lateinit var backBtn: android.widget.TextView
 
@@ -146,9 +147,12 @@ class MainActivity : Activity() {
                 }
                 else -> {
                     if (!SysKeymap.isCustom(sa) || sa.target == e.keyCode) return super.dispatchKeyEvent(e)
-                    return super.dispatchKeyEvent(
+                    val handled = super.dispatchKeyEvent(
                         KeyEvent(e.downTime, e.eventTime, e.action, sa.target, e.repeatCount, e.metaState)
                     )
+                    // A synthesized D-pad key is not moved by the framework: move focus ourselves.
+                    if (!handled && e.action == KeyEvent.ACTION_DOWN) moveFocus(sa.target)
+                    return true
                 }
             }
         }
@@ -294,6 +298,25 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** Like runBusy, but shows a percentage bar driven by the Python side. */
+    fun runProgress(title: String, work: () -> Unit, done: () -> Unit = {}) {
+        progressUpdater = overlay.showProgress(title)
+        Thread {
+            var err: String? = null
+            try {
+                work()
+            } catch (e: Exception) {
+                err = e.message ?: e.toString()
+            }
+            ui.post {
+                progressUpdater = null
+                overlay.dismiss()
+                if (err != null) overlay.showMessage("Error", err)
+                done()
+            }
+        }.start()
+    }
+
     private fun showMessages(title: String, json: String) {
         val a = org.json.JSONObject(json).getJSONArray("messages")
         val sb = StringBuilder()
@@ -303,17 +326,17 @@ class MainActivity : Activity() {
 
     fun installAddon(id: String, name: String) {
         var res = ""
-        runBusy("Installing $name", { res = Py.call("install", id) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
+        runProgress("Installing $name", { res = Py.call("install", id) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
     }
 
     fun installZip(url: String) {
         var res = ""
-        runBusy("Installing from zip", { res = Py.call("install_zip_url", url) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
+        runProgress("Installing from zip", { res = Py.call("install_zip_url", url) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
     }
 
     fun installZipFile(path: String) {
         var res = ""
-        runBusy("Installing from zip", { res = Py.call("install_zip_file", path) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
+        runProgress("Installing from zip", { res = Py.call("install_zip_file", path) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
     }
 
     fun resolveAndPlay(url: String, title: String) {
