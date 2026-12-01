@@ -311,6 +311,11 @@ class MainActivity : Activity() {
         runBusy("Installing from zip", { res = Py.call("install_zip_url", url) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
     }
 
+    fun installZipFile(path: String) {
+        var res = ""
+        runBusy("Installing from zip", { res = Py.call("install_zip_file", path) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
+    }
+
     fun resolveAndPlay(url: String, title: String) {
         if (!url.startsWith("plugin://")) {
             startPlayer(url, title, emptyList(), "")

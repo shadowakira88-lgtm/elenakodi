@@ -50,6 +50,9 @@ class PlayerActivity : Activity(), Player.Listener {
     private lateinit var subTv: TextView
     private lateinit var titleTv: TextView
     private lateinit var clockTv: TextView
+    private lateinit var endsTv: TextView
+    private lateinit var playTv: TextView
+    private lateinit var pauseTv: TextView
     private lateinit var curTv: TextView
     private lateinit var durTv: TextView
     private lateinit var statusTv: TextView
@@ -174,67 +177,97 @@ class PlayerActivity : Activity(), Player.Listener {
         subTv.visibility = View.GONE
         ov.addView(subTv, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
 
-        // bar atas
+        val panelBg = Color.parseColor("#CC1A1A1A")
+        fun centered(panel: View): LinearLayout {
+            val w = LinearLayout(this)
+            w.orientation = LinearLayout.HORIZONTAL
+            w.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            w.addView(panel, LinearLayout.LayoutParams(0, WRAP, 4f))
+            w.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            return w
+        }
+
+        // top panel: clock | title | ends
         val top = LinearLayout(this)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
-        top.background = grad(true)
-        top.setPadding(dp(28), dp(14), dp(28), dp(24))
-        titleTv = tv(this, "", 18f, Col.TEXT, true)
+        top.setBackgroundColor(panelBg)
+        top.setPadding(dp(24), dp(10), dp(24), dp(10))
+        clockTv = tv(this, "", 15f, Col.TEXT)
+        titleTv = tv(this, "", 18f, Col.TEXT, false)
         titleTv.maxLines = 1
+        titleTv.gravity = Gravity.CENTER
         titleTv.ellipsize = android.text.TextUtils.TruncateAt.END
-        clockTv = tv(this, "", 16f, Col.DIM)
-        top.addView(titleTv, LinearLayout.LayoutParams(0, WRAP, 1f))
-        top.addView(clockTv)
-        ov.addView(top, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
-        topBar = top
+        endsTv = tv(this, "", 15f, Col.DIM)
+        endsTv.gravity = Gravity.END
+        top.addView(clockTv, LinearLayout.LayoutParams(0, WRAP, 1f))
+        top.addView(titleTv, LinearLayout.LayoutParams(0, WRAP, 2f))
+        top.addView(endsTv, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val topWrap = centered(top)
+        ov.addView(topWrap, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP).also { it.topMargin = dp(36) })
+        topBar = topWrap
 
-        // bar bawah
+        // bottom panel: transport buttons (+ Subtitles / Audio beside Menu), then seek row
         val bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.VERTICAL
-        bottom.background = grad(false)
-        bottom.setPadding(dp(28), dp(26), dp(28), dp(12))
+        bottom.setBackgroundColor(Color.parseColor("#CC3A3A3A"))
+        bottom.setPadding(dp(24), dp(12), dp(24), dp(12))
+
+        val r2 = LinearLayout(this)
+        r2.gravity = Gravity.CENTER
+        playTv = touchBtn("▶") { handleAct(Act.PLAY_PAUSE, 0) }
+        val btns = listOf<Pair<String, () -> Unit>>(
+            Pair("■") { handleAct(Act.EXIT, 0) },
+            Pair("|◀") { handleAct(Act.PREV, 0) },
+            Pair("◀◀") { handleAct(Act.SEEK_BACK, 0) },
+            Pair("▶▶") { handleAct(Act.SEEK_FWD, 0) },
+            Pair("▶|") { handleAct(Act.NEXT, 0) },
+            Pair("≡") { handleAct(Act.QUICK_MENU, 0) },
+            Pair("Subtitles") { handleAct(Act.SUB_MENU, 0) },
+            Pair("Audio") { handleAct(Act.AUDIO_MENU, 0) }
+        )
+        for ((i, bt) in btns.withIndex()) {
+            if (i == 3) {
+                val lp = LinearLayout.LayoutParams(WRAP, WRAP)
+                lp.leftMargin = dp(8)
+                r2.addView(playTv, lp)
+            }
+            val lp = LinearLayout.LayoutParams(WRAP, WRAP)
+            lp.leftMargin = dp(8)
+            r2.addView(touchBtn(bt.first, bt.second), lp)
+        }
+        bottom.addView(r2, LinearLayout.LayoutParams(MATCH, WRAP))
+
         val r1 = LinearLayout(this)
         r1.gravity = Gravity.CENTER_VERTICAL
+        pauseTv = tv(this, "❚❚", 15f, Col.TEXT)
         curTv = tv(this, "00:00", 15f)
-        durTv = tv(this, "00:00", 15f)
+        durTv = tv(this, "-00:00", 15f)
         seek = SeekBarView(this)
         seek.onSeek = { f ->
             val p = player
             if (p != null && p.duration != C.TIME_UNSET) p.seekTo((f * p.duration).toLong())
         }
-        r1.addView(curTv)
+        r1.addView(pauseTv)
+        val clp = LinearLayout.LayoutParams(WRAP, WRAP)
+        clp.leftMargin = dp(14)
+        r1.addView(curTv, clp)
         val slp = LinearLayout.LayoutParams(0, dp(28), 1f)
         slp.leftMargin = dp(12)
         slp.rightMargin = dp(12)
         r1.addView(seek, slp)
         r1.addView(durTv)
-        bottom.addView(r1, LinearLayout.LayoutParams(MATCH, WRAP))
+        r1.addView(tv(this, "♪", 15f, Col.DIM), LinearLayout.LayoutParams(WRAP, WRAP).also { it.leftMargin = dp(14) })
+        bottom.addView(r1, LinearLayout.LayoutParams(MATCH, WRAP).also { it.topMargin = dp(8) })
 
-        val r2 = LinearLayout(this)
-        r2.gravity = Gravity.CENTER_VERTICAL
-        statusTv = tv(this, "", 14f, Col.DIM)
+        statusTv = tv(this, "", 12f, Col.DIM)
         statusTv.maxLines = 1
+        statusTv.gravity = Gravity.CENTER
         statusTv.ellipsize = android.text.TextUtils.TruncateAt.END
-        r2.addView(statusTv, LinearLayout.LayoutParams(0, WRAP, 1f))
-        val btns = listOf<Pair<String, () -> Unit>>(
-            Pair("|◀") { handleAct(Act.PREV, 0) },
-            Pair("◀◀") { handleAct(Act.SEEK_BACK, 0) },
-            Pair("▶ / ❚❚") { handleAct(Act.PLAY_PAUSE, 0) },
-            Pair("▶▶") { handleAct(Act.SEEK_FWD, 0) },
-            Pair("▶|") { handleAct(Act.NEXT, 0) },
-            Pair("Subtitles") { handleAct(Act.SUB_MENU, 0) },
-            Pair("Audio") { handleAct(Act.AUDIO_MENU, 0) },
-            Pair("Menu") { handleAct(Act.QUICK_MENU, 0) }
-        )
-        for ((l, run) in btns) {
-            val lp = LinearLayout.LayoutParams(WRAP, WRAP)
-            lp.leftMargin = dp(6)
-            r2.addView(touchBtn(l, run), lp)
-        }
-        bottom.addView(r2, LinearLayout.LayoutParams(MATCH, WRAP))
-        ov.addView(bottom, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
-        bottomBar = bottom
+        bottom.addView(statusTv, LinearLayout.LayoutParams(MATCH, WRAP).also { it.topMargin = dp(4) })
+        val botWrap = centered(bottom)
+        ov.addView(botWrap, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM).also { it.bottomMargin = dp(30) })
+        bottomBar = botWrap
 
         msgTv = tv(this, "", 18f, Col.TEXT, true)
         msgTv.background = rounded(Color.parseColor("#F20B0F16"), dp(10).toFloat(), Col.ACCENT, dp(2))
@@ -276,7 +309,12 @@ class PlayerActivity : Activity(), Player.Listener {
         val pos = p.currentPosition
         val dur = if (p.duration == C.TIME_UNSET) 0L else p.duration
         curTv.text = fmtTime(pos)
-        durTv.text = fmtTime(dur)
+        durTv.text = "-" + fmtTime((dur - pos).coerceAtLeast(0))
+        playTv.text = if (p.isPlaying) "❚❚" else "▶"
+        pauseTv.text = if (p.isPlaying) "▶" else "❚❚"
+        val spd = p.playbackParameters.speed.coerceAtLeast(0.1f)
+        endsTv.text = "Ends: " + SimpleDateFormat("HH:mm", Locale.getDefault())
+            .format(Date(System.currentTimeMillis() + ((dur - pos).coerceAtLeast(0) / spd).toLong()))
         seek.progress = if (dur > 0) pos.toFloat() / dur else 0f
         clockTv.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         val sb = StringBuilder()

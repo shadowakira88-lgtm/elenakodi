@@ -188,7 +188,11 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
             GLES20.glDisableVertexAttribArray(aTex)
         }
 
-        private fun drawEye(eye: Int, rx: Int, ry: Int, rw: Int, rh: Int, w: Int, h: Int) {
+        private fun drawEye(eye: Int, rx0: Int, ry0: Int, rw0: Int, rh0: Int, w: Int, h: Int) {
+            val rw = (rw0 * boxW).toInt().coerceAtLeast(1)
+            val rh = (rh0 * boxH).toInt().coerceAtLeast(1)
+            val rx = rx0 + (rw0 - rw) / 2
+            val ry = ry0 + (rh0 - rh) / 2
             var uo = 0f
             var vo = 0f
             var us = 1f
@@ -238,9 +242,11 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
             val o = off
             val x = rx + (rwf - dw) / 2f + o[eye * 2]
             val y = ry + (rhf - dh) / 2f - o[eye * 2 + 1]
-            val fw = (rw * boxW).toInt().coerceAtLeast(1)
-            val fh = (rh * boxH).toInt().coerceAtLeast(1)
-            GLES20.glScissor(rx + (rw - fw) / 2, ry + (rh - fh) / 2, fw, fh)
+            val sx = maxOf(rx0, rx + o[eye * 2])
+            val sy = maxOf(ry0, ry - o[eye * 2 + 1])
+            val sx2 = minOf(rx0 + rw0, rx + rw + o[eye * 2])
+            val sy2 = minOf(ry0 + rh0, ry + rh - o[eye * 2 + 1])
+            GLES20.glScissor(sx, sy, (sx2 - sx).coerceAtLeast(0), (sy2 - sy).coerceAtLeast(0))
             GLES20.glViewport(x.toInt(), y.toInt(), dw.toInt().coerceAtLeast(1), dh.toInt().coerceAtLeast(1))
             GLES20.glUniform2f(uOff, uo, vo)
             GLES20.glUniform2f(uScale, us, vs)

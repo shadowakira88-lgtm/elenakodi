@@ -573,7 +573,8 @@ fun recentScreen(act: MainActivity): ListScreen = ListScreen(act, "Recent") {
 }
 
 /** File manager. */
-class FileBrowserScreen(act: MainActivity) : ListScreen(act, "File manager", { emptyList() }) {
+class FileBrowserScreen(act: MainActivity, private val zipPick: ((String) -> Unit)? = null) :
+    ListScreen(act, if (zipPick != null) "Select add-on zip" else "File manager", { emptyList() }) {
     private var cur: File? = null
     private val roots = Library.roots(act)
 
@@ -596,6 +597,17 @@ class FileBrowserScreen(act: MainActivity) : ListScreen(act, "File manager", { e
         for (d in kids.filter { it.isDirectory }.sortedBy { it.name.lowercase() }) {
             out.add(Entry(d.name) { go(d) })
         }
+        val zips = kids.filter { it.isFile && it.name.lowercase().endsWith(".zip") }.sortedBy { it.name.lowercase() }
+        for (z in zips) {
+            out.add(Entry(z.name, fmtSize(z.length())) {
+                val pick = zipPick
+                if (pick != null) pick(z.absolutePath)
+                else act.overlay.showChoice("Install add-on zip?", listOf("Install ${z.name}", "Cancel"), 0) { i ->
+                    if (i == 0) act.installZipFile(z.absolutePath)
+                }
+            })
+        }
+        if (zipPick != null) return out
         val vids = kids.filter { it.isFile && Library.isVideo(it) }.sortedBy { it.name.lowercase() }
         val paths = vids.map { it.absolutePath }
         vids.forEachIndexed { i, f ->
@@ -895,6 +907,10 @@ fun addonsPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("My add-ons", "addons", "Open, configure or remove installed add-ons.", { act.push(installedScreen(act)) }),
         navRow("Install from repository", "addons", "Choose a repository, then an add-on.", { act.push(reposScreen(act)) }),
+        navRow("Install from zip file (storage)", "addons", "Pick a Kodi repository or add-on .zip saved on this device.", {
+            if (!act.hasAccess()) act.requestAccess()
+            else act.push(FileBrowserScreen(act) { path -> act.installZipFile(path) })
+        }),
         navRow("Install from zip (URL)", "addons", "URL of a Kodi repository or add-on .zip.", {
             act.promptText("Repo / add-on zip URL", "https://") { u -> act.installZip(u) }
         })
@@ -967,7 +983,7 @@ fun vrPanel(act: MainActivity): PanelScreen {
         choiceItem("VR aspect ratio", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
         choiceItem("Video aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it })
     )
-    val p = PanelScreen(act, "VR settings", items.map { PRow(it.title, item = it) }, "vr", "Left/Right changes a value. Eye distance, shifts and zoom move both eyes. System view resize (horizontal / vertical) only shrinks the frame of each side: content keeps its size and is just cropped. Left/Right eye rows calibrate each side separately.")
+    val p = PanelScreen(act, "VR settings", items.map { PRow(it.title, item = it) }, "vr", "Left/Right changes a value. Eye distance, shifts and zoom move both eyes. System view resize (horizontal / vertical) shrinks or enlarges the whole view of each side, menu and video together, to avoid blind spots. Left/Right eye rows calibrate each side separately.")
     panel = p
     return p
 }

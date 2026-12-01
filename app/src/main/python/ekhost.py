@@ -240,9 +240,14 @@ def list_repo_addons(repo_id, mode):
 def _install_zip(data):
     z = zipfile.ZipFile(io.BytesIO(data))
     names = z.namelist()
-    top = names[0].split("/")[0]
-    if top + "/addon.xml" not in names:
-        raise Exception("Zip is not a Kodi addon")
+    top = None
+    for n in names:
+        parts = n.split("/")
+        if len(parts) == 2 and parts[1] == "addon.xml":
+            top = parts[0]
+            break
+    if top is None:
+        raise Exception("Zip is not a Kodi addon (addon.xml not found)")
     target = os.path.join(addons_dir(), top)
     if os.path.isdir(target):
         shutil.rmtree(target)
@@ -309,6 +314,22 @@ def install(aid):
         _install(aid, msgs)
         if not msgs:
             msgs.append("Already installed: " + aid)
+    except Exception as e:
+        msgs.append("Error: %s" % e)
+    return json.dumps({"messages": msgs})
+
+
+def install_zip_file(path):
+    msgs = []
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        aid = _install_zip(data)
+        msgs.append("Installed: " + aid)
+        _install_deps(aid, msgs)
+        info = installed_info(aid)
+        if info and info["kind"] == "repo":
+            msgs.append("Repo registered. Open Add-ons → Install from repository.")
     except Exception as e:
         msgs.append("Error: %s" % e)
     return json.dumps({"messages": msgs})
