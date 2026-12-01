@@ -14,14 +14,16 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
     private var vr = false
     private var scale = 1f
     private var off = intArrayOf(0, 0, 0, 0)
+    private var box = 1f
 
     init {
         clipChildren = false
         clipToPadding = false
     }
 
-    fun configure(vr: Boolean, scale: Float, off: IntArray) {
-        val relayout = this.vr != vr || this.scale != scale.coerceIn(0.3f, 1.6f)
+    fun configure(vr: Boolean, scale: Float, off: IntArray, box: Float) {
+        val relayout = this.vr != vr || this.scale != scale.coerceIn(0.3f, 1.6f) || this.box != box.coerceIn(0.4f, 1f)
+        this.box = box.coerceIn(0.4f, 1f)
         this.vr = vr
         this.scale = scale.coerceIn(0.3f, 1.6f)
         this.off = off
@@ -31,17 +33,18 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
 
     private fun regionW(): Float = if (vr) width / 2f else width.toFloat()
 
+    private fun boxX(eye: Int): Float = eye * regionW() + (regionW() - regionW() * box) / 2f + off[eye * 2]
+    private fun boxY(eye: Int): Float = (height - height * box) / 2f + off[eye * 2 + 1]
+
     private var touchEye = 0
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             touchEye = if (vr && ev.x >= width / 2f) 1 else 0
         }
-        val dx = off[touchEye * 2]
-        val dy = off[touchEye * 2 + 1]
         val e = MotionEvent.obtain(ev)
         val m = Matrix()
-        m.postTranslate(-(touchEye * regionW() + dx), -dy.toFloat())
+        m.postTranslate(-boxX(touchEye), -boxY(touchEye))
         m.postScale(1f / scale, 1f / scale)
         e.transform(m)
         val r = super.dispatchTouchEvent(e)
@@ -54,8 +57,8 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
         val h = MeasureSpec.getSize(heightMeasureSpec)
         setMeasuredDimension(w, h)
         val rw = if (vr) w / 2f else w.toFloat()
-        val cw = MeasureSpec.makeMeasureSpec((rw / scale).toInt(), MeasureSpec.EXACTLY)
-        val ch = MeasureSpec.makeMeasureSpec((h / scale).toInt(), MeasureSpec.EXACTLY)
+        val cw = MeasureSpec.makeMeasureSpec((rw * box / scale).toInt().coerceAtLeast(1), MeasureSpec.EXACTLY)
+        val ch = MeasureSpec.makeMeasureSpec((h * box / scale).toInt().coerceAtLeast(1), MeasureSpec.EXACTLY)
         for (i in 0 until childCount) getChildAt(i).measure(cw, ch)
     }
 
@@ -64,8 +67,13 @@ class VrContainer(ctx: Context) : FrameLayout(ctx) {
         val eyes = if (vr) 2 else 1
         for (eye in 0 until eyes) {
             canvas.save()
-            canvas.clipRect(eye * rw, 0f, (eye + 1) * rw, height.toFloat())
-            canvas.translate(eye * rw + off[eye * 2], off[eye * 2 + 1].toFloat())
+            val bx = boxX(eye)
+            val by = boxY(eye)
+            canvas.clipRect(
+                maxOf(eye * rw, bx), maxOf(0f, by),
+                minOf((eye + 1) * rw, bx + rw * box), minOf(height.toFloat(), by + height * box)
+            )
+            canvas.translate(bx, by)
             canvas.scale(scale, scale)
             super.dispatchDraw(canvas)
             canvas.restore()

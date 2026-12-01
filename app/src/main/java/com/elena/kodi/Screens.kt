@@ -952,6 +952,7 @@ fun vrPanel(act: MainActivity): PanelScreen {
         numberItem("UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
         numberItem("Video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
         numberItem("System zoom (both eyes)", 50, 150, 5, "%", { Prefs.vrSys }, { Prefs.vrSys = it }),
+        numberItem("System view resize", 50, 100, 5, "%", { Prefs.vrBox }, { Prefs.vrBox = it }),
         numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
         numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
         numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),
@@ -965,7 +966,7 @@ fun vrPanel(act: MainActivity): PanelScreen {
         choiceItem("VR aspect ratio", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
         choiceItem("Video aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it })
     )
-    val p = PanelScreen(act, "VR settings", items.map { PRow(it.title, item = it) }, "vr", "Left/Right changes a value. Eye distance, shifts and zoom move both eyes; Left/Right eye rows calibrate each side separately.")
+    val p = PanelScreen(act, "VR settings", items.map { PRow(it.title, item = it) }, "vr", "Left/Right changes a value. Eye distance, shifts and zoom move both eyes. System view resize makes the box of each side smaller. Left/Right eye rows calibrate each side separately.")
     panel = p
     return p
 }
