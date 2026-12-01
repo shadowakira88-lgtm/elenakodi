@@ -38,7 +38,8 @@ object Prefs {
     var vrV by IntPref("vrV", 0)
     var vrH by IntPref("vrH", 0)
     var vrSys by IntPref("vrSys", 100)
-    var vrBox by IntPref("vrBox", 100)
+    var vrBoxW by IntPref("vrBoxW", 100)
+    var vrBoxH by IntPref("vrBoxH", 100)
     var vrLx by IntPref("vrLx", 0)
     var vrLy by IntPref("vrLy", 0)
     var vrRx by IntPref("vrRx", 0)
@@ -53,8 +54,9 @@ object Prefs {
         if (vr) intArrayOf(vrSep + vrH + vrLx, vrV + vrLy, -vrSep + vrH + vrRx, vrV + vrRy)
         else intArrayOf(viewH, viewV, viewH, viewV)
 
-    /** Size of each eye's box (fraction of its half of the screen). Only in VR mode. */
-    fun boxScale(): Float = if (vr) vrBox / 100f else 1f
+    /** Frame (visible window) of each eye as a fraction of its half of the screen. Only crops, never rescales content. */
+    fun boxW(): Float = if (vr) vrBoxW / 100f else 1f
+    fun boxH(): Float = if (vr) vrBoxH / 100f else 1f
 
     fun uiScale(): Float = if (vr) vrUi * vrSys / 10000f else viewZoom / 100f
     fun videoZoom(): Float = if (vr) vrZoom * vrSys / 10000f else viewZoom / 100f

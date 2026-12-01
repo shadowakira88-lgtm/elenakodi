@@ -27,7 +27,8 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
     @Volatile private var ratio = 0f
     @Volatile private var zoom = 1f
     @Volatile private var off = intArrayOf(0, 0, 0, 0)
-    @Volatile private var box = 1f
+    @Volatile private var boxW = 1f
+    @Volatile private var boxH = 1f
     @Volatile private var fillMode = 0
     @Volatile private var vw = 0
     @Volatile private var vh = 0
@@ -42,8 +43,9 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
-    fun configure(vr: Boolean, input: Int, ratio: Float, zoom: Float, off: IntArray, box: Float, fill: Int) {
-        this.box = box.coerceIn(0.4f, 1f)
+    fun configure(vr: Boolean, input: Int, ratio: Float, zoom: Float, off: IntArray, boxW: Float, boxH: Float, fill: Int) {
+        this.boxW = boxW.coerceIn(0.3f, 1f)
+        this.boxH = boxH.coerceIn(0.3f, 1f)
         this.vrOn = vr
         this.input = input
         this.ratio = if (vr) ratio else 0f
@@ -186,12 +188,7 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
             GLES20.glDisableVertexAttribArray(aTex)
         }
 
-        private fun drawEye(eye: Int, rx0: Int, ry0: Int, rw0: Int, rh0: Int, w: Int, h: Int) {
-            val bsc = box
-            val rw = (rw0 * bsc).toInt().coerceAtLeast(1)
-            val rh = (rh0 * bsc).toInt().coerceAtLeast(1)
-            val rx = rx0 + (rw0 - rw) / 2
-            val ry = ry0 + (rh0 - rh) / 2
+        private fun drawEye(eye: Int, rx: Int, ry: Int, rw: Int, rh: Int, w: Int, h: Int) {
             var uo = 0f
             var vo = 0f
             var us = 1f
@@ -241,11 +238,9 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
             val o = off
             val x = rx + (rwf - dw) / 2f + o[eye * 2]
             val y = ry + (rhf - dh) / 2f - o[eye * 2 + 1]
-            val sx = maxOf(rx0, rx + o[eye * 2])
-            val sy = maxOf(ry0, ry - o[eye * 2 + 1])
-            val sx2 = minOf(rx0 + rw0, rx + rw + o[eye * 2])
-            val sy2 = minOf(ry0 + rh0, ry + rh - o[eye * 2 + 1])
-            GLES20.glScissor(sx, sy, (sx2 - sx).coerceAtLeast(0), (sy2 - sy).coerceAtLeast(0))
+            val fw = (rw * boxW).toInt().coerceAtLeast(1)
+            val fh = (rh * boxH).toInt().coerceAtLeast(1)
+            GLES20.glScissor(rx + (rw - fw) / 2, ry + (rh - fh) / 2, fw, fh)
             GLES20.glViewport(x.toInt(), y.toInt(), dw.toInt().coerceAtLeast(1), dh.toInt().coerceAtLeast(1))
             GLES20.glUniform2f(uOff, uo, vo)
             GLES20.glUniform2f(uScale, us, vs)

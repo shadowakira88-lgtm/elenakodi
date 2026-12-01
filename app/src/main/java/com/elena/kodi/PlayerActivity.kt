@@ -309,9 +309,9 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun applyAll() {
         gl.configure(
             Prefs.vr, Prefs.vr3d, Cfg.ratioVals[Prefs.vrRatio.coerceIn(0, Cfg.ratioVals.size - 1)],
-            Prefs.videoZoom(), Prefs.offsets(), Prefs.boxScale(), Prefs.aspect
+            Prefs.videoZoom(), Prefs.offsets(), Prefs.boxW(), Prefs.boxH(), Prefs.aspect
         )
-        vrc.configure(Prefs.vr, Prefs.uiScale(), Prefs.offsets(), Prefs.boxScale())
+        vrc.configure(Prefs.vr, Prefs.uiScale(), Prefs.offsets(), Prefs.boxW(), Prefs.boxH())
         applySubStyle()
     }
 
@@ -772,7 +772,8 @@ class PlayerActivity : Activity(), Player.Listener {
                 numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
                 numberItem("Horizontal shift", -300, 300, 5, " px", { Prefs.vrH }, { Prefs.vrH = it }),
                 numberItem("System zoom (both eyes)", 50, 150, 5, "%", { Prefs.vrSys }, { Prefs.vrSys = it }),
-                numberItem("System view resize", 50, 100, 5, "%", { Prefs.vrBox }, { Prefs.vrBox = it }),
+                numberItem("System view resize: horizontal", 30, 100, 5, "%", { Prefs.vrBoxW }, { Prefs.vrBoxW = it }),
+                numberItem("System view resize: vertical", 30, 100, 5, "%", { Prefs.vrBoxH }, { Prefs.vrBoxH = it }),
                 numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
                 numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
                 numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),
