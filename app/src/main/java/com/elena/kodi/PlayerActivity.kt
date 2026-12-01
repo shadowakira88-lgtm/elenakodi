@@ -568,7 +568,27 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        overlay.showMessage("Video playback error", "${error.errorCodeName}\n${error.message ?: ""}")
+        val url = paths.getOrNull(player?.currentMediaItemIndex ?: 0)?.substringBefore('|') ?: ""
+        val host = try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
+        val causes = StringBuilder()
+        var c: Throwable? = error
+        while (c != null && causes.length < 600) {
+            causes.append(c.javaClass.simpleName).append(": ").append(c.message ?: "").append("\n")
+            c = c.cause
+        }
+        try {
+            val f = File(filesDir, "kodi/temp/addon.log")
+            f.parentFile?.mkdirs()
+            f.appendText(
+                java.text.SimpleDateFormat("HH:mm:ss ", java.util.Locale.US).format(java.util.Date()) +
+                    "[player] ${error.errorCodeName} url=$url\n$causes\n"
+            )
+        } catch (e: Exception) {
+        }
+        val net = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        val hint = if (net) "\n\nCannot reach ${host.ifEmpty { "the video server" }}. The site may be blocked by your internet provider: turn on the VPN (System Settings → VPN) and try again." else ""
+        overlay.showMessage("Video playback error", "${error.errorCodeName}\n${error.message ?: ""}$hint")
     }
 
     // ------------------------------------------------------------ sarikata

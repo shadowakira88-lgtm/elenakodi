@@ -135,6 +135,29 @@ fun vpnScreen(act: MainActivity): ListScreen {
                 })
             }
         })
+        out.add(Entry("1. Open Proton VPN page in browser", "Sign in with a FREE Proton account, then Downloads → WireGuard") {
+            try {
+                act.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://account.protonvpn.com/downloads")))
+            } catch (e: Exception) {
+                act.overlay.showMessage("VPN", "Could not open the browser. Go to account.protonvpn.com/downloads manually.")
+            }
+        })
+        out.add(Entry("2. Import .conf from Downloads", "After you downloaded it from Proton, tap here") {
+            if (!act.hasAccess()) {
+                act.requestAccess()
+            } else {
+                val d = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                val found = (d.listFiles { f -> f.isFile && f.name.lowercase().endsWith(".conf") }?.toList() ?: emptyList())
+                    .sortedByDescending { it.lastModified() }
+                when {
+                    found.isEmpty() -> act.overlay.showMessage("VPN", "No .conf file found in the Downloads folder yet.")
+                    found.size == 1 -> importText(found[0].name, found[0].readText())
+                    else -> act.overlay.showChoice("Choose config", found.map { it.name }, 0) { i ->
+                        importText(found[i].name, found[i].readText())
+                    }
+                }
+            }
+        })
         out.add(Entry("+ Import config from clipboard", "Copy the whole .conf text first") {
             val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             val t = cm.primaryClip?.getItemAt(0)?.coerceToText(act)?.toString() ?: ""
