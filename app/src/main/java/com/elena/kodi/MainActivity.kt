@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import java.io.File
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -37,6 +38,10 @@ class MainActivity : Activity() {
         Prefs.init(this)
         Py.act = this
         goImmersive(this)
+        if (Prefs.vpnAuto && Prefs.vpnLast.isNotEmpty() && android.net.VpnService.prepare(this) == null) {
+            val n = Prefs.vpnLast
+            Thread { Vpn.connect(this, n) }.start()
+        }
         vrc = VrContainer(this)
         vrc.setBackgroundColor(Color.BLACK)
         frame = FrameLayout(this)
@@ -69,6 +74,84 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     fun onBackPressedCompat() = onBackPressed()
+
+    private var vpnPending: (() -> Unit)? = null
+
+    fun vpnConnect(name: String) {
+        val go = {
+            var err: String? = null
+            runBusy("Connecting VPN…", { err = Vpn.connect(this, name) }) {
+                val e = err
+                if (e != null) overlay.showMessage("VPN", e)
+                (current() as? ListScreen)?.reload()
+            }
+        }
+        val i = android.net.VpnService.prepare(this)
+        if (i != null) {
+            vpnPending = go
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, 4711)
+        } else {
+            go()
+        }
+    }
+
+    fun vpnDisconnect() {
+        runBusy("Disconnecting VPN…", { Vpn.disconnect(this) }) { (current() as? ListScreen)?.reload() }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4711) {
+            val p = vpnPending
+            vpnPending = null
+            if (resultCode == RESULT_OK) p?.invoke() else overlay.showMessage("VPN", "VPN permission was not granted.")
+        }
+    }
+
+    // ---- addon log (for troubleshooting)
+
+    fun addonLogMenu() {
+        overlay.showChoice("Addon log", listOf("Save log to Downloads folder", "Share log…", "Clear log"), -1) { i ->
+            when (i) {
+                0 -> saveLog(false)
+                1 -> saveLog(true)
+                else -> runBusy("Clearing log", { Py.call("clear_log") })
+            }
+        }
+    }
+
+    private fun saveLog(share: Boolean) {
+        var txt = ""
+        runBusy("Reading log", { txt = Py.call("get_log") }) {
+            val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
+            val full = "ElenaKodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n$txt"
+            var where = ""
+            try {
+                val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                d.mkdirs()
+                File(d, "ElenaKodi-addon-log.txt").writeText(full)
+                where = "Downloads/ElenaKodi-addon-log.txt"
+            } catch (e: Exception) {
+                try {
+                    val f = File(getExternalFilesDir(null) ?: filesDir, "ElenaKodi-addon-log.txt")
+                    f.writeText(full)
+                    where = f.absolutePath
+                } catch (e2: Exception) {
+                }
+            }
+            if (share) {
+                val it = Intent(Intent.ACTION_SEND)
+                it.type = "text/plain"
+                it.putExtra(Intent.EXTRA_SUBJECT, "ElenaKodi addon log")
+                it.putExtra(Intent.EXTRA_TEXT, full.takeLast(200_000))
+                startActivity(Intent.createChooser(it, "Share addon log"))
+            } else {
+                overlay.showMessage("Log saved", if (where.isEmpty()) "Could not save the log." else "Saved to: $where\nSend this file to Elena.")
+            }
+        }
+    }
 
     fun showContext() {
         if (overlay.isOpen) return

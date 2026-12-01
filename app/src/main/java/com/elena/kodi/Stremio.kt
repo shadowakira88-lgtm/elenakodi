@@ -1,0 +1,434 @@
+package com.elena.kodi
+
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+object Net {
+    fun get(url: String, timeout: Int = 15000): String? = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = timeout
+        c.readTimeout = timeout
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", "ElenaKodi/1.0 (Android)")
+        c.setRequestProperty("Accept", "application/json")
+        if (c.responseCode !in 200..299) null else c.inputStream.bufferedReader().use { it.readText() }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** Client for the Stremio add-on protocol (manifest / catalog / meta / stream / subtitles over HTTP). */
+object Stremio {
+    private val cache = ConcurrentHashMap<String, JSONObject>()
+
+    class Cat(
+        val base: String, val addon: String, val type: String, val id: String, val name: String,
+        val searchable: Boolean, val browsable: Boolean
+    )
+
+    fun norm(input: String): String {
+        var u = input.trim().replace("stremio://", "https://")
+        if (u.endsWith("/manifest.json")) u = u.removeSuffix("/manifest.json")
+        return u.trimEnd('/')
+    }
+
+    fun bases(): List<String> = Prefs.stremio.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun save(list: List<String>) {
+        Prefs.stremio = list.distinct().joinToString("\n")
+    }
+
+    fun manifest(base: String): JSONObject? {
+        cache[base]?.let { return it }
+        val t = Net.get("$base/manifest.json") ?: return null
+        return try {
+            JSONObject(t).also { cache[base] = it }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun addons(): List<Pair<String, JSONObject>> = bases().mapNotNull { b -> manifest(b)?.let { Pair(b, it) } }
+
+    fun enc(s: String): String = Uri.encode(s)
+
+    private fun typeOk(a: JSONArray?, type: String): Boolean {
+        if (a == null || a.length() == 0) return true
+        for (i in 0 until a.length()) if (a.optString(i) == type) return true
+        return false
+    }
+
+    private fun prefixOk(a: JSONArray?, id: String): Boolean {
+        if (a == null || a.length() == 0) return true
+        for (i in 0 until a.length()) if (id.startsWith(a.optString(i))) return true
+        return false
+    }
+
+    fun provides(m: JSONObject, res: String, type: String, id: String): Boolean {
+        val arr = m.optJSONArray("resources") ?: return false
+        for (i in 0 until arr.length()) {
+            val r = arr.get(i)
+            if (r is String) {
+                if (r == res && typeOk(m.optJSONArray("types"), type) && prefixOk(m.optJSONArray("idPrefixes"), id)) return true
+            } else if (r is JSONObject) {
+                if (r.optString("name") == res &&
+                    typeOk(r.optJSONArray("types") ?: m.optJSONArray("types"), type) &&
+                    prefixOk(r.optJSONArray("idPrefixes") ?: m.optJSONArray("idPrefixes"), id)
+                ) return true
+            }
+        }
+        return false
+    }
+
+    fun catalogs(): List<Cat> {
+        val out = ArrayList<Cat>()
+        for ((base, m) in addons()) {
+            val cs = m.optJSONArray("catalogs") ?: continue
+            for (i in 0 until cs.length()) {
+                val c = cs.getJSONObject(i)
+                var searchable = false
+                var searchReq = false
+                var otherReq = false
+                val ex = c.optJSONArray("extra")
+                if (ex != null) {
+                    for (j in 0 until ex.length()) {
+                        val e = ex.getJSONObject(j)
+                        val n = e.optString("name")
+                        val req = e.optBoolean("isRequired", false)
+                        if (n == "search") {
+                            searchable = true
+                            if (req) searchReq = true
+                        } else if (n != "skip" && req) {
+                            otherReq = true
+                        }
+                    }
+                }
+                val sup = c.optJSONArray("extraSupported")
+                if (sup != null) for (j in 0 until sup.length()) if (sup.optString(j) == "search") searchable = true
+                val rq = c.optJSONArray("extraRequired")
+                if (rq != null) {
+                    for (j in 0 until rq.length()) {
+                        val n = rq.optString(j)
+                        if (n == "search") searchReq = true else if (n != "skip") otherReq = true
+                    }
+                }
+                val id = c.optString("id")
+                out.add(
+                    Cat(
+                        base, m.optString("name", base), c.optString("type"), id,
+                        c.optString("name", id), searchable, !searchReq && !otherReq
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    fun catalogUrl(base: String, type: String, id: String, search: String?, skip: Int): String {
+        val parts = ArrayList<String>()
+        if (!search.isNullOrEmpty()) parts.add("search=" + enc(search))
+        if (skip > 0) parts.add("skip=$skip")
+        val extra = if (parts.isEmpty()) "" else "/" + parts.joinToString("&")
+        return "$base/catalog/${enc(type)}/${enc(id)}$extra.json"
+    }
+
+    fun subtitles(type: String, id: String): List<String> {
+        val out = ArrayList<String>()
+        for ((base, m) in addons()) {
+            if (!provides(m, "subtitles", type, id)) continue
+            val t = Net.get("$base/subtitles/${enc(type)}/${enc(id)}.json", 8000) ?: continue
+            try {
+                val a = JSONObject(t).optJSONArray("subtitles") ?: continue
+                for (i in 0 until a.length()) {
+                    val u = a.getJSONObject(i).optString("url", "")
+                    if (u.isNotEmpty() && out.size < 6) out.add(u)
+                }
+            } catch (e: Exception) {
+            }
+        }
+        return out
+    }
+}
+
+// ------------------------------------------------------------------ screens
+
+private fun metaEntries(act: MainActivity, base: String, metas: JSONArray): List<Entry> {
+    val out = ArrayList<Entry>()
+    for (i in 0 until metas.length()) {
+        val m = metas.getJSONObject(i)
+        val type = m.optString("type")
+        val id = m.optString("id")
+        val name = m.optString("name", id)
+        val rating = m.optString("imdbRating", "")
+        val bits = listOf(m.optString("releaseInfo", ""), if (rating.isNotEmpty()) "★ $rating" else "").filter { it.isNotEmpty() }
+        val poster = m.optString("poster", "")
+        val bg = m.optString("background", "")
+        out.add(
+            Entry(
+                title = name,
+                sub = bits.joinToString(" · "),
+                thumb = if (poster.isNotEmpty()) "img:$poster" else null,
+                fanart = if (bg.isNotEmpty()) "img:$bg" else null,
+                plot = m.optString("description", "")
+            ) { act.push(stremioMeta(act, base, type, id, name)) }
+        )
+    }
+    return out
+}
+
+fun stremioHome(act: MainActivity): AsyncList = AsyncList(act, "Stremio") {
+    val out = ArrayList<Entry>()
+    out.add(Entry("Search", "Search all Stremio catalogs") {
+        act.promptText("Search Stremio", "") { q -> act.push(stremioSearch(act, q)) }
+    })
+    val cats = Stremio.catalogs()
+    for (c in cats.filter { it.browsable }) {
+        out.add(Entry(c.name, "${c.addon} · ${c.type}") {
+            act.push(stremioCatalog(act, c.base, c.type, c.id, c.name, null, 0))
+        })
+    }
+    if (cats.isEmpty()) {
+        out.add(Entry("No catalogs available", "Check your internet, or add a Stremio addon below") {})
+    }
+    out.add(Entry("Manage Stremio addons", "Add or remove Stremio addons (URL)") { act.push(stremioManager(act)) })
+    out
+}
+
+fun stremioCatalog(act: MainActivity, base: String, type: String, id: String, title: String, search: String?, skip: Int): AsyncList {
+    val s = AsyncList(act, title) {
+        val t = Net.get(Stremio.catalogUrl(base, type, id, search, skip), 25000)
+        if (t == null) {
+            listOf(Entry("Could not load", "Check your internet connection") {})
+        } else {
+            val metas = JSONObject(t).optJSONArray("metas") ?: JSONArray()
+            val out = ArrayList(metaEntries(act, base, metas))
+            if (out.isEmpty()) {
+                out.add(Entry("Nothing found", "") {})
+            } else if (metas.length() >= 10) {
+                out.add(Entry("More…", "Next page") {
+                    act.push(stremioCatalog(act, base, type, id, title, search, skip + metas.length()))
+                })
+            }
+            out
+        }
+    }
+    s.enableDetail()
+    return s
+}
+
+fun stremioSearch(act: MainActivity, q: String): AsyncList {
+    val s = AsyncList(act, "Search: $q") {
+        val out = ArrayList<Entry>()
+        val seen = HashSet<String>()
+        for (c in Stremio.catalogs().filter { it.searchable }) {
+            val t = Net.get(Stremio.catalogUrl(c.base, c.type, c.id, q, 0), 25000) ?: continue
+            try {
+                val metas = JSONObject(t).optJSONArray("metas") ?: continue
+                for (e in metaEntries(act, c.base, metas)) {
+                    if (seen.add(c.type + "|" + e.title)) out.add(e)
+                }
+            } catch (e: Exception) {
+            }
+        }
+        if (out.isEmpty()) out.add(Entry("Nothing found", "Try another search") {})
+        out
+    }
+    s.enableDetail()
+    return s
+}
+
+private fun streamEntries(act: MainActivity, type: String, id: String, display: String): List<Entry> {
+    val adds = Stremio.addons().filter { Stremio.provides(it.second, "stream", type, id) }
+    if (adds.isEmpty()) {
+        return listOf(
+            Entry("No stream addons for this title", "Add a Stremio addon that provides streams (Manage Stremio addons)") {
+                act.push(stremioManager(act))
+            }
+        )
+    }
+    val results = arrayOfNulls<JSONArray>(adds.size)
+    val threads = adds.mapIndexed { i, a ->
+        Thread {
+            results[i] = try {
+                JSONObject(Net.get("${a.first}/stream/${Stremio.enc(type)}/${Stremio.enc(id)}.json", 25000) ?: "{}")
+                    .optJSONArray("streams")
+            } catch (e: Exception) {
+                null
+            }
+        }.also { it.start() }
+    }
+    threads.forEach { it.join() }
+    val out = ArrayList<Entry>()
+    for (i in adds.indices) {
+        val arr = results[i] ?: continue
+        val addonName = adds[i].second.optString("name", adds[i].first)
+        for (k in 0 until arr.length()) {
+            val s = arr.getJSONObject(k)
+            val name = s.optString("name", "").replace("\n", " ").ifEmpty { addonName }
+            val desc = s.optString("title", s.optString("description", ""))
+            out.add(
+                Entry(
+                    title = name,
+                    sub = desc.lines().firstOrNull() ?: "",
+                    right = if (adds.size > 1) addonName else "",
+                    plot = desc
+                ) { playStream(act, s, type, id, display) }
+            )
+        }
+    }
+    if (out.isEmpty()) out.add(Entry("No streams found", "The installed addons returned nothing for this title") {})
+    return out
+}
+
+private fun playStream(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {
+    val url = s.optString("url", "")
+    if (url.isEmpty()) {
+        val yt = s.optString("ytId", "")
+        val ext = s.optString("externalUrl", "")
+        when {
+            s.has("infoHash") -> act.overlay.showMessage(
+                "Torrent stream",
+                "This stream is a torrent. ElenaKodi cannot play torrents directly.\n\nUse a Stremio addon that is set up with a debrid service (Real-Debrid, AllDebrid, Premiumize…) so it returns direct links."
+            )
+            yt.isNotEmpty() -> act.overlay.showMessage("YouTube stream", "YouTube streams are not supported yet.\nhttps://www.youtube.com/watch?v=$yt")
+            ext.isNotEmpty() -> act.overlay.showMessage("External link", ext)
+            else -> act.overlay.showMessage("Stream", "This stream has no playable link.")
+        }
+        return
+    }
+    val hdr = StringBuilder()
+    val ph = s.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")?.optJSONObject("request")
+    if (ph != null) {
+        for (k in ph.keys()) {
+            if (hdr.isNotEmpty()) hdr.append('&')
+            hdr.append(URLEncoder.encode(k, "UTF-8")).append('=').append(URLEncoder.encode(ph.optString(k), "UTF-8"))
+        }
+    }
+    val subs = ArrayList<String>()
+    val inl = s.optJSONArray("subtitles")
+    if (inl != null) {
+        for (i in 0 until inl.length()) {
+            val u = inl.optJSONObject(i)?.optString("url", "") ?: ""
+            if (u.isNotEmpty()) subs.add(u)
+        }
+    }
+    act.runBusy("Loading subtitles", { subs.addAll(Stremio.subtitles(type, id)) }) {
+        act.startPlayer(url, display, subs, hdr.toString())
+    }
+}
+
+fun stremioStreams(act: MainActivity, type: String, id: String, display: String): AsyncList {
+    val s = AsyncList(act, display) { streamEntries(act, type, id, display) }
+    s.enableDetail()
+    return s
+}
+
+fun stremioMeta(act: MainActivity, base: String, type: String, id: String, name: String): AsyncList {
+    val s = AsyncList(act, name) {
+        var meta: JSONObject? = null
+        val candidates = listOf(base) + Stremio.addons()
+            .filter { it.first != base && Stremio.provides(it.second, "meta", type, id) }.map { it.first }
+        for (b in candidates) {
+            val t = Net.get("$b/meta/${Stremio.enc(type)}/${Stremio.enc(id)}.json", 20000) ?: continue
+            try {
+                meta = JSONObject(t).optJSONObject("meta")
+                if (meta != null) break
+            } catch (e: Exception) {
+            }
+        }
+        val vids = meta?.optJSONArray("videos")
+        val episodes = ArrayList<JSONObject>()
+        if (vids != null) {
+            for (i in 0 until vids.length()) {
+                val v = vids.getJSONObject(i)
+                if (v.has("season") || v.has("episode")) episodes.add(v)
+            }
+        }
+        if (episodes.isEmpty()) {
+            streamEntries(act, type, id, name)
+        } else {
+            val bg = meta?.optString("background", "") ?: ""
+            val plot = meta?.optString("description", "") ?: ""
+            val bySeason = episodes.groupBy { it.optInt("season", 0) }
+            bySeason.keys.sorted().map { sn ->
+                val eps = bySeason.getValue(sn).sortedBy { it.optInt("episode", 0) }
+                Entry(
+                    title = if (sn == 0) "Specials" else "Season $sn",
+                    sub = "${eps.size} episodes",
+                    fanart = if (bg.isNotEmpty()) "img:$bg" else null,
+                    plot = plot
+                ) { act.push(stremioEpisodes(act, type, name, sn, eps)) }
+            }
+        }
+    }
+    s.enableDetail()
+    return s
+}
+
+private fun stremioEpisodes(act: MainActivity, type: String, name: String, season: Int, eps: List<JSONObject>): ListScreen {
+    val s = ListScreen(act, if (season == 0) "$name – Specials" else "$name – Season $season") {
+        eps.map { v ->
+            val ep = v.optInt("episode", 0)
+            val t = v.optString("title", v.optString("name", "Episode $ep"))
+            val thumb = v.optString("thumbnail", "")
+            Entry(
+                title = "$ep. $t",
+                sub = v.optString("released", "").take(10),
+                thumb = if (thumb.isNotEmpty()) "img:$thumb" else null,
+                plot = v.optString("overview", v.optString("description", ""))
+            ) { act.push(stremioStreams(act, type, v.optString("id"), "$name S${season}E$ep")) }
+        }
+    }
+    s.enableDetail()
+    return s
+}
+
+fun stremioManager(act: MainActivity): AsyncList {
+    var self: AsyncList? = null
+    fun add(u: String) {
+        val b = Stremio.norm(u)
+        var ok = false
+        act.runBusy("Checking addon", { ok = Stremio.manifest(b) != null }) {
+            if (!ok) {
+                act.overlay.showMessage("Stremio", "Could not read manifest.json from that address.")
+            } else {
+                Stremio.save(Stremio.bases() + b)
+                self?.refresh()
+            }
+        }
+    }
+    val s = AsyncList(act, "Stremio addons") {
+        val out = ArrayList<Entry>()
+        for (b in Stremio.bases()) {
+            val m = Stremio.manifest(b)
+            val nm = m?.optString("name", b) ?: b
+            out.add(
+                Entry(nm, if (m != null) "v${m.optString("version")} · $b" else "Cannot reach this addon · $b") {
+                    act.overlay.showChoice(nm, listOf("Details", "Remove"), -1) { i ->
+                        if (i == 0) {
+                            act.overlay.showMessage(nm, (m?.optString("description", "") ?: "") + "\n\n" + b)
+                        } else {
+                            Stremio.save(Stremio.bases() - b)
+                            self?.refresh()
+                        }
+                    }
+                }
+            )
+        }
+        out.add(Entry("+ Add Stremio addon (URL)", "manifest.json link or stremio:// link") {
+            act.promptText("Addon URL", "https://") { u -> add(u) }
+        })
+        out.add(Entry("Reset to default", "Only Cinemeta (movie & series catalogs)") {
+            Stremio.save(listOf("https://v3-cinemeta.strem.io"))
+            self?.refresh()
+        })
+        out
+    }
+    self = s
+    return s
+}

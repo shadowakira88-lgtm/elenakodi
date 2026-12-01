@@ -20,6 +20,7 @@ INFO_LABEL = ""
 
 def log(msg, level=LOGDEBUG):
     print("[addon] %s" % (msg,), flush=True)
+    ekhost.write_log("[addon] %s" % (msg,))
 
 
 def sleep(ms):

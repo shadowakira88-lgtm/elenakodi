@@ -345,11 +345,13 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             0 -> folderEntries("movies")
             1 -> folderEntries("tv")
             2 -> {
+                sub("Stremio") { act.push(stremioHome(act)) }
                 sub("My add-ons") { act.push(installedScreen(act)) }
                 sub("Install from repository") { act.push(reposScreen(act)) }
                 sub("Install from zip (URL)") {
                     act.promptText("Repo / add-on zip URL", "https://") { u -> act.installZip(u) }
                 }
+                sub("Addon error log") { act.addonLogMenu() }
             }
             else -> {
                 sub("VR Mode ON", Prefs.vr) { setVr(true) }
@@ -827,8 +829,8 @@ fun recentScreen(act: MainActivity): ListScreen = ListScreen(act, "Recent") {
 }
 
 /** File manager. */
-class FileBrowserScreen(act: MainActivity, private val zipPick: ((String) -> Unit)? = null) :
-    ListScreen(act, if (zipPick != null) "Select add-on zip" else "File manager", { emptyList() }) {
+class FileBrowserScreen(act: MainActivity, private val pickExt: String = ".zip", private val zipPick: ((String) -> Unit)? = null) :
+    ListScreen(act, if (zipPick != null) "Select $pickExt file" else "File manager", { emptyList() }) {
     private var cur: File? = null
     private val roots = Library.roots(act)
 
@@ -851,7 +853,7 @@ class FileBrowserScreen(act: MainActivity, private val zipPick: ((String) -> Uni
         for (d in kids.filter { it.isDirectory }.sortedBy { it.name.lowercase() }) {
             out.add(Entry(d.name) { go(d) })
         }
-        val zips = kids.filter { it.isFile && it.name.lowercase().endsWith(".zip") }.sortedBy { it.name.lowercase() }
+        val zips = kids.filter { it.isFile && it.name.lowercase().endsWith(pickExt) }.sortedBy { it.name.lowercase() }
         for (z in zips) {
             out.add(Entry(z.name, fmtSize(z.length())) {
                 val pick = zipPick
@@ -1172,7 +1174,9 @@ fun controlsPanel(act: MainActivity): PanelScreen {
 
 fun addonsPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
+        navRow("Stremio", "addons", "Browse and play from Stremio addons (catalogs, search, streams).", { act.push(stremioHome(act)) }),
         navRow("My add-ons", "addons", "Open, configure or remove installed add-ons.", { act.push(installedScreen(act)) }),
+        navRow("Addon error log", "addons", "Save or share the add-on log so Elena can check errors.", { act.addonLogMenu() }),
         navRow("Install from repository", "addons", "Choose a repository, then an add-on.", { act.push(reposScreen(act)) }),
         navRow("Install from zip file (storage)", "addons", "Pick a Kodi repository or add-on .zip saved on this device.", {
             if (!act.hasAccess()) act.requestAccess()
@@ -1199,6 +1203,7 @@ fun systemSettingsScreen(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("VR settings", "vr", "Eye distance, shifts, per-eye calibration, UI size, zoom, 3D format and aspect.", { act.push(vrPanel(act)) }),
         navRow("View settings", "interface", "Shift and zoom the picture without VR. Does not affect VR settings.", { act.push(viewPanel(act)) }),
+        navRow("VPN (Proton)", "system", "Connect WireGuard VPN for this app only (Proton VPN config).", { act.push(vpnScreen(act)) }),
         navRow("Keypad mapping", "system", "Map D-pad, Confirm, Back and Menu for the app menus. Does not affect video controls.", { act.push(sysControlsPanel(act)) }),
         navRow("System update", "update", "Check for a new version and install it.", { act.push(updatePanel(act)) })
     )

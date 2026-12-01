@@ -47,8 +47,50 @@ def set_ui(ui):
     UI = ui
 
 
+def _logpath():
+    return os.path.join(ROOT, "temp", "addon.log")
+
+
+def write_log(line):
+    try:
+        p = _logpath()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if os.path.exists(p) and os.path.getsize(p) > 1500000:
+            with open(p, "rb") as f:
+                f.seek(-500000, 2)
+                tail = f.read()
+            with open(p, "wb") as f:
+                f.write(tail)
+        with open(p, "a", encoding="utf-8", errors="replace") as f:
+            f.write(time.strftime("%H:%M:%S ") + str(line) + "\n")
+    except Exception:
+        pass
+
+
+def get_log():
+    try:
+        p = _logpath()
+        with open(p, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 400000))
+            return f.read().decode("utf-8", "replace")
+    except Exception:
+        return "(log is empty)"
+
+
+def clear_log():
+    try:
+        open(_logpath(), "w").close()
+    except Exception:
+        pass
+    return "ok"
+
+
 def log(msg):
-    print("[ekhost] " + str(msg), flush=True)
+    s = "[ekhost] " + str(msg)
+    print(s, flush=True)
+    write_log(s)
 
 
 def status(msg):
@@ -644,6 +686,7 @@ def run(url):
     with LOCK:
         pu = urllib.parse.urlparse(url)
         aid = pu.netloc
+        write_log("=== RUN " + url)
         info = installed_info(aid)
         if not info:
             return json.dumps({"error": "Addon not installed: " + aid})

@@ -1,0 +1,167 @@
+package com.elena.kodi
+
+import android.content.Context
+import com.wireguard.android.backend.GoBackend
+import com.wireguard.android.backend.Tunnel
+import com.wireguard.config.Config
+import java.io.ByteArrayInputStream
+import java.io.File
+
+/**
+ * WireGuard tunnel inside the app (works with Proton VPN WireGuard configs).
+ * The tunnel is limited to this app only (IncludedApplications), so the rest of the phone is untouched.
+ */
+object Vpn {
+    @Volatile var active: String? = null
+    private var backend: GoBackend? = null
+
+    private val tunnel = object : Tunnel {
+        override fun getName(): String = "elena"
+        override fun onStateChange(newState: Tunnel.State) {
+            if (newState == Tunnel.State.DOWN) active = null
+        }
+    }
+
+    fun dir(ctx: Context): File = File(ctx.filesDir, "vpn").also { it.mkdirs() }
+
+    fun configs(ctx: Context): List<File> =
+        dir(ctx).listFiles { f -> f.name.endsWith(".conf") }?.sortedBy { it.name.lowercase() } ?: emptyList()
+
+    private fun scoped(text: String, pkg: String): String {
+        val out = ArrayList<String>()
+        var done = false
+        for (line in text.lines()) {
+            val l = line.trim().lowercase()
+            if (l.startsWith("includedapplications") || l.startsWith("excludedapplications")) continue
+            out.add(line)
+            if (!done && l == "[interface]") {
+                out.add("IncludedApplications = $pkg")
+                done = true
+            }
+        }
+        return out.joinToString("\n")
+    }
+
+    private fun parse(ctx: Context, text: String): Config =
+        Config.parse(ByteArrayInputStream(scoped(text, ctx.packageName).toByteArray()))
+
+    /** Returns an error message, or null when the config was saved. */
+    fun save(ctx: Context, name: String, text: String): String? {
+        return try {
+            parse(ctx, text)
+            val n = name.replace(Regex("[^A-Za-z0-9._-]"), "_").let { if (it.endsWith(".conf")) it else "$it.conf" }
+            File(dir(ctx), n).writeText(text)
+            null
+        } catch (e: Exception) {
+            "That is not a valid WireGuard config: ${e.message ?: e}"
+        }
+    }
+
+    fun remove(ctx: Context, name: String) {
+        if (active == name) disconnect(ctx)
+        File(dir(ctx), name).delete()
+    }
+
+    /** Blocking. Returns an error message, or null when connected. */
+    fun connect(ctx: Context, name: String): String? {
+        return try {
+            val cfg = parse(ctx, File(dir(ctx), name).readText())
+            val b = backend ?: GoBackend(ctx.applicationContext).also { backend = it }
+            b.setState(tunnel, Tunnel.State.UP, cfg)
+            active = name
+            Prefs.vpnLast = name
+            null
+        } catch (e: Exception) {
+            "Could not connect: ${e.message ?: e}"
+        }
+    }
+
+    fun disconnect(ctx: Context) {
+        try {
+            backend?.setState(tunnel, Tunnel.State.DOWN, null)
+        } catch (e: Exception) {
+        }
+        active = null
+    }
+}
+
+fun vpnScreen(act: MainActivity): ListScreen {
+    fun refresh() {
+        (act.current() as? ListScreen)?.reload()
+    }
+    fun importText(name: String, text: String) {
+        val err = Vpn.save(act, name, text)
+        if (err != null) {
+            act.overlay.showMessage("VPN", err)
+        } else {
+            act.overlay.showMessage("VPN", "Config added. Tap it in the list to connect.")
+            refresh()
+        }
+    }
+    return ListScreen(act, "VPN") {
+        val out = ArrayList<Entry>()
+        val a = Vpn.active
+        out.add(
+            Entry(
+                if (a != null) "Connected: ${a.removeSuffix(".conf")}" else "Not connected",
+                "The VPN covers this app only (addons, streams, videos). The rest of the phone is not affected."
+            ) {}
+        )
+        for (f in Vpn.configs(act)) {
+            val on = Vpn.active == f.name
+            out.add(
+                Entry(
+                    title = f.name.removeSuffix(".conf"),
+                    sub = if (on) "Connected · tap to disconnect" else "Tap to connect",
+                    menu = {
+                        listOf(
+                            (if (on) "Disconnect" else "Connect") to { if (on) act.vpnDisconnect() else act.vpnConnect(f.name) },
+                            "Remove" to {
+                                Vpn.remove(act, f.name)
+                                refresh()
+                            }
+                        )
+                    }
+                ) { if (on) act.vpnDisconnect() else act.vpnConnect(f.name) }
+            )
+        }
+        out.add(Entry("+ Import WireGuard config (.conf) from storage", "Pick the file you downloaded from Proton VPN") {
+            if (!act.hasAccess()) {
+                act.requestAccess()
+            } else {
+                act.push(FileBrowserScreen(act, ".conf") { path ->
+                    val f = File(path)
+                    importText(f.name, f.readText())
+                })
+            }
+        })
+        out.add(Entry("+ Import config from clipboard", "Copy the whole .conf text first") {
+            val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            val t = cm.primaryClip?.getItemAt(0)?.coerceToText(act)?.toString() ?: ""
+            if (t.isBlank()) act.overlay.showMessage("VPN", "The clipboard is empty.")
+            else importText("proton-" + (System.currentTimeMillis() / 1000) + ".conf", t)
+        })
+        out.add(Entry("Disconnect", "Turn the VPN off") { act.vpnDisconnect() })
+        out.add(Entry("Auto-connect on start: " + (if (Prefs.vpnAuto) "ON" else "OFF"), "Reconnect the last used server when the app opens") {
+            Prefs.vpnAuto = !Prefs.vpnAuto
+            refresh()
+        })
+        out.add(Entry("Check my IP address", "See the address websites see (use before/after connecting)") {
+            var ip: String? = null
+            act.runBusy("Checking IP…", { ip = Net.get("https://api.ipify.org") }) {
+                act.overlay.showMessage("Your IP address", ip ?: "Could not check (no internet?)")
+            }
+        })
+        out.add(Entry("How to get a Proton VPN config", "Free plan works with the free servers") {
+            act.overlay.showMessage(
+                "Proton VPN config",
+                "1. On a browser open account.protonvpn.com and sign in.\n" +
+                    "2. Downloads → WireGuard configuration.\n" +
+                    "3. Choose platform Android, pick a server (Free plan: free servers only), then Create / Download.\n" +
+                    "4. Save the .conf file on the phone, then import it here (or copy its text and import from clipboard).\n" +
+                    "5. Tap the server to connect. Android will ask permission for a VPN once."
+            )
+        })
+        out
+    }
+}

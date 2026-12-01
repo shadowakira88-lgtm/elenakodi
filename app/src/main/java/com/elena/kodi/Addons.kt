@@ -230,7 +230,11 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
     val resolved = if (res.isNull("resolved")) null else res.getString("resolved")
     if (err.isNotEmpty()) {
         val last = err.trim().lines().lastOrNull() ?: err
-        out.add(Entry("Addon error", last) { act.overlay.showMessage("Addon error", err) })
+        out.add(Entry("Addon error", last) {
+            act.overlay.showChoice("Addon error", listOf("Show error", "Save / share log for Elena"), -1) { i ->
+                if (i == 0) act.overlay.showMessage("Addon error", err) else act.addonLogMenu()
+            }
+        })
     }
     if (resolved != null && items.length() == 0) {
         out.add(Entry("Play", resolved.take(80)) { act.playResolved(res, "") })
