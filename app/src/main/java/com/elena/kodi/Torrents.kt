@@ -1,0 +1,333 @@
+package com.elena.kodi
+
+import android.content.Context
+import org.libtorrent4j.Priority
+import org.libtorrent4j.SessionHandle
+import org.libtorrent4j.SessionManager
+import org.libtorrent4j.Sha1Hash
+import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLEncoder
+
+/**
+ * Streams a torrent while it downloads: libtorrent (sequential download, piece deadlines) plus a tiny
+ * local HTTP server (with Range support) that the player reads from.
+ */
+object Torrents {
+    private var sm: SessionManager? = null
+    private var server: ServerSocket? = null
+
+    private class Cur(
+        val hash: String, val h: TorrentHandle, val file: File, val size: Long,
+        val offset: Long, val pieceLen: Long, val numPieces: Int
+    )
+
+    @Volatile private var cur: Cur? = null
+
+    private val videoExt = listOf(".mkv", ".mp4", ".avi", ".mov", ".m4v", ".webm", ".ts", ".wmv", ".flv", ".mpg", ".mpeg")
+
+    private fun session(): SessionManager {
+        sm?.let { return it }
+        val s = SessionManager()
+        s.start()
+        sm = s
+        return s
+    }
+
+    fun dir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.cacheDir, "torrents").also { it.mkdirs() }
+
+    fun stop() {
+        val c = cur ?: return
+        cur = null
+        try {
+            sm?.remove(c.h, SessionHandle.DELETE_FILES)
+        } catch (e: Exception) {
+        }
+    }
+
+    fun clearCache(ctx: Context) {
+        stop()
+        try {
+            dir(ctx).deleteRecursively()
+        } catch (e: Exception) {
+        }
+    }
+
+    fun cacheSize(ctx: Context): Long = try {
+        dir(ctx).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    } catch (e: Exception) {
+        0L
+    }
+
+    private fun magnet(hash: String, name: String, trackers: List<String>): String {
+        val sb = StringBuilder("magnet:?xt=urn:btih:").append(hash)
+        if (name.isNotEmpty()) sb.append("&dn=").append(URLEncoder.encode(name, "UTF-8"))
+        val tr = trackers.ifEmpty {
+            listOf(
+                "udp://tracker.opentrackr.org:1337/announce",
+                "udp://open.stealth.si:80/announce",
+                "udp://tracker.torrent.eu.org:451/announce",
+                "udp://exodus.desync.com:6969/announce"
+            )
+        }
+        for (t in tr) sb.append("&tr=").append(URLEncoder.encode(t, "UTF-8"))
+        return sb.toString()
+    }
+
+    private fun fmt(bytes: Int): String =
+        if (bytes > 1_000_000) String.format("%.1f MB/s", bytes / 1_000_000.0) else "${bytes / 1000} KB/s"
+
+    /**
+     * Blocking: starts the torrent, waits for metadata and the first pieces, returns the local URL.
+     * Throws with a readable message on failure/cancel.
+     */
+    fun prepare(
+        ctx: Context, hash: String, name: String, fileIdx: Int, trackers: List<String>,
+        status: (String) -> Unit, cancelled: () -> Boolean
+    ): String {
+        stop()
+        val s = session()
+        val dir = dir(ctx)
+        val h0 = hash.lowercase()
+        s.download(
+            magnet(h0, name, trackers), dir,
+            TorrentFlags.DEFAULT_DONT_DOWNLOAD.or_(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        )
+        val sha = Sha1Hash.parseHex(h0)
+        var h: TorrentHandle? = null
+        var ti: org.libtorrent4j.TorrentInfo? = null
+        val t0 = System.currentTimeMillis()
+        while (ti == null) {
+            if (cancelled()) {
+                abort(sha)
+                throw Exception("Cancelled")
+            }
+            h = s.find(sha)
+            if (h != null && h.isValid) {
+                ti = h.torrentFile()
+                if (ti == null) {
+                    val st = h.status()
+                    status("Finding peers…\nPeers: ${st.numPeers()}  Seeders: ${st.numSeeds()}")
+                }
+            } else {
+                status("Starting…")
+            }
+            if (ti == null) {
+                if (System.currentTimeMillis() - t0 > 120_000) {
+                    abort(sha)
+                    throw Exception("Could not get the torrent info (no peers found). This torrent may be dead, try another one.")
+                }
+                Thread.sleep(500)
+            }
+        }
+        val handle = h!!
+        val fs = ti.files()
+        var idx = fileIdx
+        if (idx !in 0 until fs.numFiles()) {
+            var best = -1
+            var bestSize = -1L
+            for (i in 0 until fs.numFiles()) {
+                val p = fs.filePath(i).lowercase()
+                val vid = videoExt.any { p.endsWith(it) }
+                val sz = fs.fileSize(i) + if (vid) (1L shl 50) else 0L
+                if (sz > bestSize) {
+                    bestSize = sz
+                    best = i
+                }
+            }
+            idx = best
+        }
+        for (i in 0 until fs.numFiles()) handle.filePriority(i, if (i == idx) Priority.DEFAULT else Priority.IGNORE)
+        handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        handle.resume()
+
+        val pl = ti.pieceLength().toLong()
+        val offset = fs.fileOffset(idx)
+        val size = fs.fileSize(idx)
+        val first = (offset / pl).toInt()
+        val last = ((offset + size - 1) / pl).toInt()
+        val c = Cur(h0, handle, File(dir, fs.filePath(idx)), size, offset, pl, ti.numPieces())
+
+        val headN = minOf(last - first + 1, maxOf(4, (8_000_000L / pl).toInt()))
+        for (k in 0 until headN) handle.setPieceDeadline(first + k, 200 + k * 150)
+        for (k in 0 until minOf(3, last - first + 1)) handle.setPieceDeadline(last - k, 1500 + k * 300)
+
+        val t1 = System.currentTimeMillis()
+        while (true) {
+            if (cancelled()) {
+                abort(sha)
+                throw Exception("Cancelled")
+            }
+            var have = 0
+            for (k in 0 until headN) if (handle.havePiece(first + k)) have++
+            var tail = true
+            for (k in 0 until minOf(3, last - first + 1)) if (!handle.havePiece(last - k)) tail = false
+            val st = handle.status()
+            val pct = have * 100 / headN
+            status("Buffering $pct%\nSeeders: ${st.numSeeds()}  Peers: ${st.numPeers()}  Speed: ${fmt(st.downloadRate())}")
+            if (have >= headN && tail) break
+            // the tail pieces (index of mp4/mkv) may be slow: start once the head is ready and 45s passed
+            if (have >= headN && System.currentTimeMillis() - t1 > 45_000) break
+            if (System.currentTimeMillis() - t1 > 240_000) {
+                abort(sha)
+                throw Exception("Too slow: not enough data after 4 minutes (few seeders). Try another torrent.")
+            }
+            Thread.sleep(500)
+        }
+        cur = c
+        return "http://127.0.0.1:${ensureServer()}/video"
+    }
+
+    private fun abort(sha: Sha1Hash) {
+        try {
+            val hh = sm?.find(sha)
+            if (hh != null && hh.isValid) sm?.remove(hh, SessionHandle.DELETE_FILES)
+        } catch (e: Exception) {
+        }
+    }
+
+    // ---------------------------------------------------------------- local HTTP server
+
+    @Synchronized
+    private fun ensureServer(): Int {
+        server?.let { return it.localPort }
+        val ss = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        server = ss
+        Thread {
+            while (!ss.isClosed) {
+                try {
+                    val sock = ss.accept()
+                    Thread { serve(sock) }.start()
+                } catch (e: Exception) {
+                    break
+                }
+            }
+        }.start()
+        return ss.localPort
+    }
+
+    private fun mime(name: String): String {
+        val n = name.lowercase()
+        return when {
+            n.endsWith(".mkv") -> "video/x-matroska"
+            n.endsWith(".webm") -> "video/webm"
+            n.endsWith(".avi") -> "video/x-msvideo"
+            n.endsWith(".ts") -> "video/mp2t"
+            else -> "video/mp4"
+        }
+    }
+
+    private fun haveRange(c: Cur, pos: Long, n: Int): Boolean {
+        val p0 = ((c.offset + pos) / c.pieceLen).toInt()
+        val p1 = ((c.offset + pos + n - 1) / c.pieceLen).toInt()
+        for (p in p0..p1) if (!c.h.havePiece(p)) return false
+        return true
+    }
+
+    private fun hint(c: Cur, pos: Long) {
+        val p0 = ((c.offset + pos) / c.pieceLen).toInt()
+        var k = 0
+        var p = p0
+        while (k < 14 && p < c.numPieces) {
+            if (!c.h.havePiece(p)) {
+                c.h.setPieceDeadline(p, 300 + k * 250)
+                k++
+            }
+            p++
+        }
+    }
+
+    private fun serve(sock: Socket) {
+        try {
+            sock.soTimeout = 0
+            val inp = sock.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+            val reqLine = inp.readLine() ?: return
+            var rangeHdr: String? = null
+            while (true) {
+                val l = inp.readLine() ?: break
+                if (l.isEmpty()) break
+                if (l.lowercase().startsWith("range:")) rangeHdr = l.substring(6).trim()
+            }
+            val c = cur
+            val out = sock.getOutputStream()
+            if (c == null) {
+                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                return
+            }
+            val total = c.size
+            var start = 0L
+            var end = total - 1
+            var partial = false
+            if (rangeHdr != null && rangeHdr.startsWith("bytes=")) {
+                val spec = rangeHdr.removePrefix("bytes=").substringBefore(',')
+                val a = spec.substringBefore('-')
+                val b = spec.substringAfter('-', "")
+                if (a.isEmpty()) {
+                    val len = b.toLongOrNull() ?: 0L
+                    start = maxOf(0L, total - len)
+                } else {
+                    start = a.toLongOrNull() ?: 0L
+                    if (b.isNotEmpty()) end = minOf(end, b.toLongOrNull() ?: end)
+                }
+                partial = true
+            }
+            if (start >= total || start > end) {
+                out.write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                return
+            }
+            val len = end - start + 1
+            val sb = StringBuilder()
+            sb.append(if (partial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+            sb.append("Content-Type: ").append(mime(c.file.name)).append("\r\n")
+            sb.append("Accept-Ranges: bytes\r\n")
+            sb.append("Content-Length: ").append(len).append("\r\n")
+            if (partial) sb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(total).append("\r\n")
+            sb.append("Connection: close\r\n\r\n")
+            out.write(sb.toString().toByteArray())
+            out.flush()
+            if (reqLine.startsWith("HEAD")) return
+
+            var raf: RandomAccessFile? = null
+            try {
+                var pos = start
+                val buf = ByteArray(128 * 1024)
+                while (pos <= end) {
+                    if (cur !== c) return
+                    val n = minOf(buf.size.toLong(), end - pos + 1).toInt()
+                    var waited = 0
+                    while (!haveRange(c, pos, n)) {
+                        if (cur !== c) return
+                        hint(c, pos)
+                        Thread.sleep(150)
+                        waited++
+                        if (waited > 4000) return // ~10 minutes without data
+                    }
+                    if (raf == null) raf = RandomAccessFile(c.file, "r")
+                    raf.seek(pos)
+                    val r = raf.read(buf, 0, n)
+                    if (r <= 0) return
+                    out.write(buf, 0, r)
+                    pos += r
+                }
+                out.flush()
+            } finally {
+                try {
+                    raf?.close()
+                } catch (e: Exception) {
+                }
+            }
+        } catch (e: Exception) {
+            // client closed the connection (seek / stop): normal
+        } finally {
+            try {
+                sock.close()
+            } catch (e: Exception) {
+            }
+        }
+    }
+}

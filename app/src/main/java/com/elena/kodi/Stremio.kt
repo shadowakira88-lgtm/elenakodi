@@ -271,12 +271,22 @@ private fun streamEntries(act: MainActivity, type: String, id: String, display: 
             val s = arr.getJSONObject(k)
             val name = s.optString("name", "").replace("\n", " ").ifEmpty { addonName }
             val desc = s.optString("title", s.optString("description", ""))
+            val seeds = Regex("\\x{1F464}\\s*(\\d+)").find(desc)?.groupValues?.get(1)
+            val size = Regex("\\x{1F4BE}\\s*([\\d.,]+\\s*[KMGT]?B)").find(desc)?.groupValues?.get(1)
+            val isTorrent = s.has("infoHash")
+            val right = when {
+                seeds != null -> "$seeds seeds"
+                adds.size > 1 -> addonName
+                else -> ""
+            }
+            val firstLine = desc.lines().firstOrNull() ?: ""
+            val subLine = if (isTorrent && size != null) "$firstLine  ·  $size" else firstLine
             out.add(
                 Entry(
                     title = name,
-                    sub = desc.lines().firstOrNull() ?: "",
-                    right = if (adds.size > 1) addonName else "",
-                    plot = desc
+                    sub = subLine,
+                    right = right,
+                    plot = desc.replace("\uD83D\uDC64", "Seeders:").replace("\uD83D\uDCBE", "Size:").replace("\u2699\uFE0F", "Source:")
                 ) { playStream(act, s, type, id, display) }
             )
         }
@@ -285,16 +295,60 @@ private fun streamEntries(act: MainActivity, type: String, id: String, display: 
     return out
 }
 
+private fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {
+    val hash = s.optString("infoHash")
+    val fileIdx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
+    val trackers = ArrayList<String>()
+    val src = s.optJSONArray("sources")
+    if (src != null) {
+        for (i in 0 until src.length()) {
+            val v = src.optString(i)
+            if (v.startsWith("tracker:")) trackers.add(v.removePrefix("tracker:"))
+        }
+    }
+    val status = act.overlay.showMessage("Torrent: $display", "Starting…", null)
+    Thread {
+        var url: String? = null
+        var err: String? = null
+        val subs = ArrayList<String>()
+        try {
+            url = Torrents.prepare(
+                act, hash, display, fileIdx, trackers,
+                { t -> act.ui.post { status(t) } },
+                { !act.overlay.isOpen }
+            )
+            val inl = s.optJSONArray("subtitles")
+            if (inl != null) {
+                for (i in 0 until inl.length()) {
+                    val u = inl.optJSONObject(i)?.optString("url", "") ?: ""
+                    if (u.isNotEmpty()) subs.add(u)
+                }
+            }
+            subs.addAll(Stremio.subtitles(type, id))
+        } catch (e: Exception) {
+            err = e.message ?: e.toString()
+        } catch (e: Throwable) {
+            err = "Torrent engine error: $e"
+        }
+        act.ui.post {
+            if (err != null) {
+                if (act.overlay.isOpen) act.overlay.dismiss()
+                if (err != "Cancelled") act.overlay.showMessage("Torrent", err)
+            } else {
+                act.overlay.dismiss()
+                act.startPlayer(url!!, display, subs, "")
+            }
+        }
+    }.start()
+}
+
 private fun playStream(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {
     val url = s.optString("url", "")
     if (url.isEmpty()) {
         val yt = s.optString("ytId", "")
         val ext = s.optString("externalUrl", "")
         when {
-            s.has("infoHash") -> act.overlay.showMessage(
-                "Torrent stream",
-                "This stream is a torrent. ElenaKodi cannot play torrents directly.\n\nUse a Stremio addon that is set up with a debrid service (Real-Debrid, AllDebrid, Premiumize…) so it returns direct links."
-            )
+            s.has("infoHash") -> playTorrent(act, s, type, id, display)
             yt.isNotEmpty() -> act.overlay.showMessage("YouTube stream", "YouTube streams are not supported yet.\nhttps://www.youtube.com/watch?v=$yt")
             ext.isNotEmpty() -> act.overlay.showMessage("External link", ext)
             else -> act.overlay.showMessage("Stream", "This stream has no playable link.")
@@ -420,6 +474,15 @@ fun stremioManager(act: MainActivity): AsyncList {
                 }
             )
         }
+        out.add(Entry("+ Add Torrentio (torrent streams)", "Default setup, no account. Torrents play inside this app") {
+            add("https://torrentio.strem.fun")
+        })
+        out.add(Entry("Clear torrent cache", "Delete downloaded torrent data") {
+            var sz = 0L
+            act.runBusy("Clearing…", { sz = Torrents.cacheSize(act); Torrents.clearCache(act) }) {
+                act.overlay.showMessage("Torrent cache", "Cleared " + (sz / 1_000_000) + " MB")
+            }
+        })
         out.add(Entry("+ Add Stremio addon (URL)", "manifest.json link or stremio:// link") {
             act.promptText("Addon URL", "https://") { u -> add(u) }
         })
