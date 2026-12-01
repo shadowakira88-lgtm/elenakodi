@@ -1,5 +1,6 @@
 """Hos Python untuk menjalankan addon Kodi (plugin.video.*) dalam ElenaKodi."""
 import gzip
+import importlib
 import io
 import json
 import os
@@ -667,18 +668,27 @@ def _lib_paths(aid, seen=None):
 
 
 def _purge(adir):
+    # collect first, pop afterwards: reading __path__ of a namespace package after its parent
+    # was removed raises KeyError and would leave a broken half-purged tree behind
+    hits = set()
     for name in list(sys.modules.keys()):
         m = sys.modules.get(name)
         f = getattr(m, "__file__", None)
         hit = bool(f) and str(f).startswith(adir)
         if not hit:
             try:
-                paths = list(getattr(m, "__path__", []) or [])
-                hit = any(str(p).startswith(adir) for p in paths)
+                p = getattr(m, "__path__", None)
+                raw = getattr(p, "_path", None)
+                paths = list(raw) if raw is not None else list(p or [])
+                hit = any(str(x).startswith(adir) for x in paths)
             except Exception:
                 hit = False
         if hit:
+            hits.add(name)
+    for name in list(sys.modules.keys()):
+        if name in hits or any(name.startswith(h + ".") for h in hits):
             sys.modules.pop(name, None)
+    importlib.invalidate_caches()
 
 
 def run(url):
