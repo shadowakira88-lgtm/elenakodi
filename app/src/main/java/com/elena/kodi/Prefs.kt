@@ -46,6 +46,7 @@ object Prefs {
     var osdNav by BoolPref("osdNav", true)
     var stremio by StrPref("stremio", "https://v3-cinemeta.strem.io")
     var vpnAuto by BoolPref("vpnAuto", false)
+    var onlyPlayable by BoolPref("onlyPlayable", true)
     var vpnLast by StrPref("vpnLast", "")
     var metaOn by BoolPref("metaOn", true)
     var preview by BoolPref("preview", true)

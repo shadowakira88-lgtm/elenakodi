@@ -283,7 +283,7 @@ private fun streamItems(act: MainActivity, type: String, id: String, display: St
                 else -> ""
             }
             val firstLine = desc.lines().firstOrNull() ?: ""
-            val risk = DeviceCaps.risk(name + " " + desc)
+            val risk = DeviceCaps.verdict(name + " " + desc)
             val subLine0 = if (isTorrent && size != null) "$firstLine  ·  $size" else firstLine
             val subLine = if (risk != null) "[$risk] $subLine0" else subLine0
             out.add(
@@ -318,42 +318,6 @@ fun resKey(t: String): String {
     }
 }
 
-/** What this phone's video decoders can do, used to warn about streams that will not play. */
-object DeviceCaps {
-    val hevc10: Boolean by lazy {
-        try {
-            android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { ci ->
-                !ci.isEncoder && ci.supportedTypes.any { it.equals("video/hevc", true) } &&
-                    ci.getCapabilitiesForType("video/hevc").profileLevels.any { it.profile == 2 || it.profile == 4096 }
-            }
-        } catch (e: Exception) {
-            true
-        }
-    }
-    val uhd: Boolean by lazy {
-        try {
-            android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { ci ->
-                !ci.isEncoder && ci.supportedTypes.any { t ->
-                    (t.equals("video/hevc", true) || t.equals("video/avc", true)) &&
-                        ci.getCapabilitiesForType(t).videoCapabilities?.isSizeSupported(3840, 2160) == true
-                }
-            }
-        } catch (e: Exception) {
-            true
-        }
-    }
-
-    fun risk(text: String): String? {
-        val s = text.lowercase()
-        val k4 = s.contains("2160") || Regex("\\b4k\\b").containsMatchIn(s)
-        val deep = s.contains("10bit") || s.contains("10-bit") || s.contains("hi10") || s.contains("hdr") ||
-            Regex("\\bdv\\b").containsMatchIn(s) || s.contains("dolby vision")
-        if (k4 && !uhd) return "4K: may not play on this phone"
-        if (deep && !hevc10) return "10-bit/HDR: may not play on this phone"
-        return null
-    }
-}
-
 class StreamScreen(act: MainActivity, private val type: String, private val id: String, private val display: String) :
     ListScreen(act, display, { emptyList() }) {
     private var items: List<Pair<String, Entry>> = emptyList()
@@ -368,21 +332,41 @@ class StreamScreen(act: MainActivity, private val type: String, private val id: 
         provider = { visible() }
     }
 
+    private var showAll = false
+
+    private fun isRisky(it: Pair<String, Entry>) = it.first.endsWith("|risky")
+    private fun usable(): List<Pair<String, Entry>> =
+        if (showAll || !Prefs.onlyPlayable) items else items.filter { !isRisky(it) }
+
     private fun visible(): List<Entry> {
         if (loading) return listOf(Entry("Loading…", "Searching streams, please wait") {})
         val k = keys.getOrElse(sel) { "All" }
-        val f = items.filter { k == "All" || it.first.substringBefore('|') == k }
-        // streams that this phone probably cannot decode go last
-        val sorted = f.sortedBy { if (it.first.endsWith("|risky")) 1 else 0 }.map { it.second }
-        return sorted.ifEmpty { listOf(Entry("Nothing here", "Pick another resolution on the left") {}) }
+        val f = usable().filter { k == "All" || it.first.substringBefore('|') == k }
+        val sorted = f.sortedBy { if (isRisky(it)) 1 else 0 }.map { it.second }.toMutableList()
+        val hidden = items.count { isRisky(it) }
+        if (sorted.isEmpty()) sorted.add(Entry("Nothing here", "Pick another resolution on the left") {})
+        if (Prefs.onlyPlayable && hidden > 0) {
+            sorted.add(
+                Entry(
+                    if (showAll) "Hide $hidden streams this phone can't play" else "$hidden streams hidden (not supported by this phone)",
+                    if (showAll) "Show only formats your chipset can decode" else "Press to show them anyway"
+                ) {
+                    showAll = !showAll
+                    rebuild(false)
+                }
+            )
+        }
+        return sorted
     }
 
     private fun rebuild(focus: Boolean) {
         val order = listOf("4K", "1080p", "720p", "480p / SD", "Other")
-        val present = order.filter { r -> items.any { it.first.substringBefore('|') == r } }
+        val pool = usable()
+        val present = order.filter { r -> pool.any { it.first.substringBefore('|') == r } }
+        if (sel >= present.size + 1) sel = 0
         keys = listOf("All") + present
         val labels = keys.map { k ->
-            val n = if (k == "All") items.size else items.count { it.first.substringBefore('|') == k }
+            val n = if (k == "All") pool.size else pool.count { it.first.substringBefore('|') == k }
             "$k  ($n)"
         }
         setFilters(labels, sel) { i ->
@@ -407,7 +391,8 @@ class StreamScreen(act: MainActivity, private val type: String, private val id: 
                 items = r
                 loading = false
                 // default: the best resolution this phone handles (1080p), else everything
-                val ks = listOf("All") + listOf("4K", "1080p", "720p", "480p / SD", "Other").filter { x -> r.any { it.first.substringBefore('|') == x } }
+                val pool = if (Prefs.onlyPlayable) r.filter { !it.first.endsWith("|risky") } else r
+                val ks = listOf("All") + listOf("4K", "1080p", "720p", "480p / SD", "Other").filter { x -> pool.any { it.first.substringBefore('|') == x } }
                 sel = ks.indexOf("1080p").takeIf { it >= 0 } ?: 0
                 rebuild(false)
             }
