@@ -92,7 +92,7 @@ fun vpnScreen(act: MainActivity): ListScreen {
     fun importText(name: String, text: String) {
         val err = Vpn.save(act, name, text)
         if (err != null) {
-            act.overlay.showMessage("VPN", err)
+            act.overlay.showMessage("VPN", err, "OK", true)
         } else {
             act.overlay.showMessage("VPN", "Config added. Tap it in the list to connect.")
             refresh()

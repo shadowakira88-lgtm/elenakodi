@@ -495,6 +495,8 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
     private val posterIv = ImageView(act)
     private val previewBox = FrameLayout(act)
     private val previewTex = TextureView(act)
+    private val topRow = LinearLayout(act)
+    private val filterBox = LinearLayout(act)
     private val dTitle = tv(act, "", 18f, Col.ACCENT, true)
     private val dInfo = tv(act, "", 13f, Col.DIM)
     private val dPlot = tv(act, "", 13f, Col.TEXT)
@@ -541,7 +543,10 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         left.orientation = LinearLayout.VERTICAL
         left.visibility = View.GONE
         left.setPadding(0, 0, act.dp(14), 0)
-        val top = LinearLayout(act)
+        filterBox.orientation = LinearLayout.VERTICAL
+        filterBox.visibility = View.GONE
+        left.addView(filterBox, LinearLayout.LayoutParams(MATCH, WRAP))
+        val top = topRow
         top.orientation = LinearLayout.HORIZONTAL
         posterIv.scaleType = ImageView.ScaleType.CENTER_CROP
         posterIv.setBackgroundColor(Color.parseColor("#22FFFFFF"))
@@ -591,6 +596,27 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         list.requestLayout()
         col.setPadding(act.dp(40), act.dp(8), act.dp(40), act.dp(8))
         return this
+    }
+
+    /** Left-side filter rows (e.g. resolution). The picked row keeps focus after the list is rebuilt. */
+    fun setFilters(labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        filterBox.removeAllViews()
+        filterBox.visibility = View.VISIBLE
+        for ((i, l) in labels.withIndex()) {
+            val r = FocusRow(act)
+            r.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            r.addView(tv(act, l, 16f, if (i == selected) Col.ACCENT else Col.TEXT, i == selected))
+            r.onActivate = { onPick(i) }
+            filterBox.addView(r, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+    }
+
+    fun focusFilter(i: Int) {
+        filterBox.getChildAt(i)?.post { filterBox.getChildAt(i)?.requestFocus() }
+    }
+
+    fun hidePoster() {
+        topRow.visibility = View.GONE
     }
 
     fun reload() {

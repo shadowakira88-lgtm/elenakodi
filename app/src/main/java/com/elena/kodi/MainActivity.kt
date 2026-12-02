@@ -82,7 +82,7 @@ class MainActivity : Activity() {
             var err: String? = null
             runBusy("Connecting VPN…", { err = Vpn.connect(this, name) }) {
                 val e = err
-                if (e != null) overlay.showMessage("VPN", e)
+                if (e != null) overlay.showMessage("VPN", e, "OK", true)
                 (current() as? ListScreen)?.reload()
             }
         }

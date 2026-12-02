@@ -402,7 +402,9 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
     }
 
     /** Pulangkan fungsi untuk kemas kini teks mesej. button=null → tiada butang. */
-    fun showMessage(title: String, text: String, button: String? = "OK"): (String) -> Unit {
+    fun showMessage(title: String, text: String, button: String? = "OK", shareLog: Boolean = false): (String) -> Unit {
+        val withLog = button != null && (shareLog || title.contains("error", ignoreCase = true))
+        if (withLog) ErrLog.append(ctx, "[ui] $title: ${text.take(1500)}")
         val col = LinearLayout(ctx)
         col.orientation = LinearLayout.VERTICAL
         val m = tv(ctx, text, 16f)
@@ -414,6 +416,13 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
             b.gravity = Gravity.CENTER
             b.onActivate = { dismiss() }
             col.addView(b, LinearLayout.LayoutParams(MATCH, WRAP))
+            if (withLog && ctx is android.app.Activity) {
+                val sh = FocusRow(ctx)
+                sh.addView(tv(ctx, "Send log to Elena", 17f, Col.ACCENT, true))
+                sh.gravity = Gravity.CENTER
+                sh.onActivate = { ErrLog.share(ctx) }
+                col.addView(sh, LinearLayout.LayoutParams(MATCH, WRAP).also { it.topMargin = ctx.dp(6) })
+            }
             b
         } else {
             null

@@ -31,6 +31,15 @@ object Torrents {
 
     private val videoExt = listOf(".mkv", ".mp4", ".avi", ".mov", ".m4v", ".webm", ".ts", ".wmv", ".flv", ".mpg", ".mpeg")
 
+    /** Start the engine early so DHT is ready by the time a stream is chosen. */
+    fun warm() {
+        try {
+            session()
+        } catch (e: Throwable) {
+        }
+    }
+
+    @Synchronized
     private fun session(): SessionManager {
         sm?.let { return it }
         val s = SessionManager()
@@ -153,9 +162,9 @@ object Torrents {
         val last = ((offset + size - 1) / pl).toInt()
         val c = Cur(h0, handle, File(dir, fs.filePath(idx)), size, offset, pl, ti.numPieces())
 
-        val headN = minOf(last - first + 1, maxOf(4, (8_000_000L / pl).toInt()))
+        val headN = minOf(last - first + 1, maxOf(2, ((5_000_000L + pl - 1) / pl).toInt()))
         for (k in 0 until headN) handle.setPieceDeadline(first + k, 200 + k * 150)
-        for (k in 0 until minOf(3, last - first + 1)) handle.setPieceDeadline(last - k, 1500 + k * 300)
+        for (k in 0 until minOf(2, last - first + 1)) handle.setPieceDeadline(last - k, 1500 + k * 300)
 
         val t1 = System.currentTimeMillis()
         while (true) {
@@ -166,13 +175,13 @@ object Torrents {
             var have = 0
             for (k in 0 until headN) if (handle.havePiece(first + k)) have++
             var tail = true
-            for (k in 0 until minOf(3, last - first + 1)) if (!handle.havePiece(last - k)) tail = false
+            for (k in 0 until minOf(2, last - first + 1)) if (!handle.havePiece(last - k)) tail = false
             val st = handle.status()
             val pct = have * 100 / headN
             status("Buffering $pct%\nSeeders: ${st.numSeeds()}  Peers: ${st.numPeers()}  Speed: ${fmt(st.downloadRate())}")
             if (have >= headN && tail) break
             // the tail pieces (index of mp4/mkv) may be slow: start once the head is ready and 45s passed
-            if (have >= headN && System.currentTimeMillis() - t1 > 45_000) break
+            if (have >= headN && System.currentTimeMillis() - t1 > 15_000) break
             if (System.currentTimeMillis() - t1 > 240_000) {
                 abort(sha)
                 throw Exception("Too slow: not enough data after 4 minutes (few seeders). Try another torrent.")

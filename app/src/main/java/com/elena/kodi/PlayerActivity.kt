@@ -601,7 +601,12 @@ class PlayerActivity : Activity(), Player.Listener {
         val net = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
         val hint = if (net) "\n\nCannot reach ${host.ifEmpty { "the video server" }}. The site may be blocked by your internet provider: turn on the VPN (System Settings → VPN) and try again." else ""
-        overlay.showMessage("Video playback error", "${error.errorCodeName}\n${error.message ?: ""}$hint")
+        val dec = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        val hint2 = if (dec) "\n\nYour phone cannot decode this video format (probably HEVC 10-bit / HDR / 4K). Go back and pick a 1080p or 720p stream without HDR/10bit (H.264 / x264 works on every phone)." else ""
+        overlay.showMessage("Video playback error", "${error.errorCodeName}\n${error.message ?: ""}$hint$hint2")
     }
 
     // ------------------------------------------------------------ sarikata

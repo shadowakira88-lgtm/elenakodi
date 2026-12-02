@@ -175,13 +175,16 @@ private fun metaEntries(act: MainActivity, base: String, metas: JSONArray): List
                 thumb = if (poster.isNotEmpty()) "img:$poster" else null,
                 fanart = if (bg.isNotEmpty()) "img:$bg" else null,
                 plot = m.optString("description", "")
-            ) { act.push(stremioMeta(act, base, type, id, name)) }
+            ) {
+                if (type == "movie") act.push(stremioStreams(act, type, id, name)) else act.push(stremioMeta(act, base, type, id, name))
+            }
         )
     }
     return out
 }
 
 fun stremioHome(act: MainActivity): AsyncList = AsyncList(act, "Stremio") {
+    Torrents.warm()
     val out = ArrayList<Entry>()
     out.add(Entry("Search", "Search all Stremio catalogs") {
         act.promptText("Search Stremio", "") { q -> act.push(stremioSearch(act, q)) }
@@ -242,13 +245,13 @@ fun stremioSearch(act: MainActivity, q: String): AsyncList {
     return s
 }
 
-private fun streamEntries(act: MainActivity, type: String, id: String, display: String): List<Entry> {
+private fun streamItems(act: MainActivity, type: String, id: String, display: String): List<Pair<String, Entry>> {
     val adds = Stremio.addons().filter { Stremio.provides(it.second, "stream", type, id) }
     if (adds.isEmpty()) {
         return listOf(
-            Entry("No stream addons for this title", "Add a Stremio addon that provides streams (Manage Stremio addons)") {
+            Pair("", Entry("No stream addons for this title", "Add a Stremio addon that provides streams (Manage Stremio addons)") {
                 act.push(stremioManager(act))
-            }
+            })
         )
     }
     val results = arrayOfNulls<JSONArray>(adds.size)
@@ -263,7 +266,7 @@ private fun streamEntries(act: MainActivity, type: String, id: String, display: 
         }.also { it.start() }
     }
     threads.forEach { it.join() }
-    val out = ArrayList<Entry>()
+    val out = ArrayList<Pair<String, Entry>>()
     for (i in adds.indices) {
         val arr = results[i] ?: continue
         val addonName = adds[i].second.optString("name", adds[i].first)
@@ -280,19 +283,136 @@ private fun streamEntries(act: MainActivity, type: String, id: String, display: 
                 else -> ""
             }
             val firstLine = desc.lines().firstOrNull() ?: ""
-            val subLine = if (isTorrent && size != null) "$firstLine  ·  $size" else firstLine
+            val risk = DeviceCaps.risk(name + " " + desc)
+            val subLine0 = if (isTorrent && size != null) "$firstLine  ·  $size" else firstLine
+            val subLine = if (risk != null) "[$risk] $subLine0" else subLine0
             out.add(
-                Entry(
-                    title = name,
-                    sub = subLine,
-                    right = right,
-                    plot = desc.replace("\uD83D\uDC64", "Seeders:").replace("\uD83D\uDCBE", "Size:").replace("\u2699\uFE0F", "Source:")
-                ) { playStream(act, s, type, id, display) }
+                Pair(
+                    resKey(name + " " + desc) + (if (risk != null) "|risky" else ""),
+                    Entry(
+                        title = name,
+                        sub = subLine,
+                        right = right,
+                        plot = (if (risk != null) "$risk\n" else "") +
+                            desc.replace("\uD83D\uDC64", "Seeders:").replace("\uD83D\uDCBE", "Size:").replace("\u2699\uFE0F", "Source:")
+                    ) { playStream(act, s, type, id, display) }
+                )
             )
         }
     }
-    if (out.isEmpty()) out.add(Entry("No streams found", "The installed addons returned nothing for this title") {})
+    if (out.isEmpty()) out.add(Pair("", Entry("No streams found", "The installed addons returned nothing for this title") {}))
     return out
+}
+
+private fun streamEntries(act: MainActivity, type: String, id: String, display: String): List<Entry> =
+    streamItems(act, type, id, display).map { it.second }
+
+fun resKey(t: String): String {
+    val s = t.lowercase()
+    return when {
+        s.contains("2160") || Regex("\\b4k\\b").containsMatchIn(s) || s.contains("uhd") -> "4K"
+        s.contains("1080") -> "1080p"
+        s.contains("720") -> "720p"
+        s.contains("480") || s.contains("360") || Regex("\\bsd\\b").containsMatchIn(s) -> "480p / SD"
+        else -> "Other"
+    }
+}
+
+/** What this phone's video decoders can do, used to warn about streams that will not play. */
+object DeviceCaps {
+    val hevc10: Boolean by lazy {
+        try {
+            android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { ci ->
+                !ci.isEncoder && ci.supportedTypes.any { it.equals("video/hevc", true) } &&
+                    ci.getCapabilitiesForType("video/hevc").profileLevels.any { it.profile == 2 || it.profile == 4096 }
+            }
+        } catch (e: Exception) {
+            true
+        }
+    }
+    val uhd: Boolean by lazy {
+        try {
+            android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.any { ci ->
+                !ci.isEncoder && ci.supportedTypes.any { t ->
+                    (t.equals("video/hevc", true) || t.equals("video/avc", true)) &&
+                        ci.getCapabilitiesForType(t).videoCapabilities?.isSizeSupported(3840, 2160) == true
+                }
+            }
+        } catch (e: Exception) {
+            true
+        }
+    }
+
+    fun risk(text: String): String? {
+        val s = text.lowercase()
+        val k4 = s.contains("2160") || Regex("\\b4k\\b").containsMatchIn(s)
+        val deep = s.contains("10bit") || s.contains("10-bit") || s.contains("hi10") || s.contains("hdr") ||
+            Regex("\\bdv\\b").containsMatchIn(s) || s.contains("dolby vision")
+        if (k4 && !uhd) return "4K: may not play on this phone"
+        if (deep && !hevc10) return "10-bit/HDR: may not play on this phone"
+        return null
+    }
+}
+
+class StreamScreen(act: MainActivity, private val type: String, private val id: String, private val display: String) :
+    ListScreen(act, display, { emptyList() }) {
+    private var items: List<Pair<String, Entry>> = emptyList()
+    private var loading = true
+    private var started = false
+    private var sel = 0
+    private var keys = listOf("All")
+
+    init {
+        enableDetail()
+        hidePoster()
+        provider = { visible() }
+    }
+
+    private fun visible(): List<Entry> {
+        if (loading) return listOf(Entry("Loading…", "Searching streams, please wait") {})
+        val k = keys.getOrElse(sel) { "All" }
+        val f = items.filter { k == "All" || it.first.substringBefore('|') == k }
+        // streams that this phone probably cannot decode go last
+        val sorted = f.sortedBy { if (it.first.endsWith("|risky")) 1 else 0 }.map { it.second }
+        return sorted.ifEmpty { listOf(Entry("Nothing here", "Pick another resolution on the left") {}) }
+    }
+
+    private fun rebuild(focus: Boolean) {
+        val order = listOf("4K", "1080p", "720p", "480p / SD", "Other")
+        val present = order.filter { r -> items.any { it.first.substringBefore('|') == r } }
+        keys = listOf("All") + present
+        val labels = keys.map { k ->
+            val n = if (k == "All") items.size else items.count { it.first.substringBefore('|') == k }
+            "$k  ($n)"
+        }
+        setFilters(labels, sel) { i ->
+            sel = i
+            rebuild(true)
+        }
+        reload()
+        if (focus) focusFilter(sel)
+    }
+
+    override fun onShow() {
+        super.onShow()
+        if (started) return
+        started = true
+        Thread {
+            val r = try {
+                streamItems(act, type, id, display)
+            } catch (e: Exception) {
+                listOf(Pair("", Entry("Error", e.message ?: e.toString()) {}))
+            }
+            act.ui.post {
+                items = r
+                loading = false
+                // default: the best resolution this phone handles (1080p), else everything
+                val ks = listOf("All") + listOf("4K", "1080p", "720p", "480p / SD", "Other").filter { x -> r.any { it.first.substringBefore('|') == x } }
+                sel = ks.indexOf("1080p").takeIf { it >= 0 } ?: 0
+                rebuild(false)
+            }
+        }.start()
+    }
 }
 
 private fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {
@@ -333,7 +453,7 @@ private fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: Stri
         act.ui.post {
             if (err != null) {
                 if (act.overlay.isOpen) act.overlay.dismiss()
-                if (err != "Cancelled") act.overlay.showMessage("Torrent", err)
+                if (err != "Cancelled") act.overlay.showMessage("Torrent", err, "OK", true)
             } else {
                 act.overlay.dismiss()
                 act.startPlayer(url!!, display, subs, "")
@@ -376,11 +496,8 @@ private fun playStream(act: MainActivity, s: JSONObject, type: String, id: Strin
     }
 }
 
-fun stremioStreams(act: MainActivity, type: String, id: String, display: String): AsyncList {
-    val s = AsyncList(act, display) { streamEntries(act, type, id, display) }
-    s.enableDetail()
-    return s
-}
+fun stremioStreams(act: MainActivity, type: String, id: String, display: String): ListScreen =
+    StreamScreen(act, type, id, display)
 
 fun stremioMeta(act: MainActivity, base: String, type: String, id: String, name: String): AsyncList {
     val s = AsyncList(act, name) {
@@ -449,7 +566,7 @@ fun stremioManager(act: MainActivity): AsyncList {
         var ok = false
         act.runBusy("Checking addon", { ok = Stremio.manifest(b) != null }) {
             if (!ok) {
-                act.overlay.showMessage("Stremio", "Could not read manifest.json from that address.")
+                act.overlay.showMessage("Stremio", "Could not read manifest.json from that address.", "OK", true)
             } else {
                 Stremio.save(Stremio.bases() + b)
                 self?.refresh()
