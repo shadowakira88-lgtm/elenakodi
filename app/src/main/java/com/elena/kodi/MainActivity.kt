@@ -430,6 +430,50 @@ class MainActivity : Activity() {
         runProgress("Installing $name", { res = Py.call("install", id) }) { if (res.isNotEmpty()) showMessages("Installation", res) }
     }
 
+    fun updateAddon(id: String, name: String, after: () -> Unit = {}) {
+        var res = ""
+        runProgress("Updating $name", { res = Py.call("update_addon", id) }) {
+            if (res.isNotEmpty()) showMessages("Update", res)
+            after()
+        }
+    }
+
+    /** Ask the repositories which installed add-ons are outdated, then offer to update them. */
+    fun checkAddonUpdates(after: () -> Unit = {}) {
+        var res = "[]"
+        runBusy("Checking add-on updates…", { res = Py.call("check_updates") }) {
+            val a = org.json.JSONArray(res)
+            if (a.length() == 0) {
+                overlay.showMessage("Add-on updates", "All add-ons are up to date.")
+            } else {
+                val labels = ArrayList<String>()
+                for (i in 0 until a.length()) {
+                    val o = a.getJSONObject(i)
+                    labels.add("${o.getString("name")}  ${o.getString("old")} → ${o.getString("new")}")
+                }
+                labels.add(0, "Update all (${a.length()})")
+                overlay.showChoice("Updates available", labels, 0) { n ->
+                    if (n == 0) {
+                        val q = ArrayList<Pair<String, String>>()
+                        for (i in 0 until a.length()) q.add(a.getJSONObject(i).getString("id") to a.getJSONObject(i).getString("name"))
+                        fun next() {
+                            if (q.isEmpty()) {
+                                after()
+                                return
+                            }
+                            val (id, nm) = q.removeAt(0)
+                            updateAddon(id, nm) { next() }
+                        }
+                        next()
+                    } else {
+                        val o = a.getJSONObject(n - 1)
+                        updateAddon(o.getString("id"), o.getString("name"), after)
+                    }
+                }
+            }
+        }
+    }
+
     fun installZip(url: String) {
         var res = ""
         runProgress("Installing from zip", { res = Py.call("install_zip_url", url) }) { if (res.isNotEmpty()) showMessages("Installation", res) }

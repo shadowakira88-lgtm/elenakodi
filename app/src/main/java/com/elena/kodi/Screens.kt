@@ -579,14 +579,26 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         body.addView(left, LinearLayout.LayoutParams(0, MATCH, 0.42f))
 
         list.adapter = adapter
-        list.setOnItemClickListener { _, _, pos, _ -> entries.getOrNull(pos)?.let { it.onClick() } }
+        list.setOnTouchListener { v, ev ->
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                val pp = list.pointToPosition(ev.x.toInt(), ev.y.toInt())
+                if (pp >= 0) lastPos = pp
+            }
+            false
+        }
+        list.setOnItemClickListener { _, _, pos, _ ->
+            lastPos = pos
+            entries.getOrNull(pos)?.let { it.onClick() }
+        }
         list.setOnItemLongClickListener { _, _, pos, _ ->
+            lastPos = pos
             list.setSelection(pos)
             onContext()
             true
         }
         list.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                lastPos = pos
                 updateDetail(pos)
             }
 
@@ -720,8 +732,11 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         }
     }
 
+    private var lastPos = -1
+
     override fun onContext() {
-        val e = entries.getOrNull(list.selectedItemPosition)
+        val sel = list.selectedItemPosition
+        val e = entries.getOrNull(if (sel >= 0) sel else lastPos)
         val labels = ArrayList<String>()
         val acts = ArrayList<() -> Unit>()
         if (e != null) {
@@ -738,7 +753,7 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         }
         val sv = e?.save
         if (sv != null) {
-            labels.add("Save to…")
+            labels.add("Add to…")
             acts.add { act.saveTo(sv) }
         }
         labels.add("Refresh list")
@@ -799,7 +814,7 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
                             (if (cur != null && cur.dur > 0) "\nResume: ${fmtTime(cur.pos)} / ${fmtTime(cur.dur)}" else "")
                     )
                 })
-                l.add(Pair("Save to…") { act.saveTo(SItem(name, "file", v.path, "", v.path)) })
+                l.add(Pair("Add to…") { act.saveTo(SItem(name, "file", v.path, "", v.path)) })
                 if (ref != null) {
                     l.add(Pair("Refresh details & fan art") {
                         Meta.forget(act, ref)

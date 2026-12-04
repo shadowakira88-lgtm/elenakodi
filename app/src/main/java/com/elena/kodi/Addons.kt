@@ -170,11 +170,13 @@ fun installedScreen(act: MainActivity): AsyncList {
                     opts.add("Open")
                     opts.add("Settings")
                 }
+                opts.add("Update")
                 opts.add("Remove")
                 act.overlay.showChoice(name, opts, 0) { n ->
                     when (opts[n]) {
                         "Open" -> act.push(pluginScreen(act, "plugin://$id/", name))
                         "Settings" -> addonSettings(act, id, name)
+                        "Update" -> act.updateAddon(id, name) { self.refresh() }
                         else -> Thread {
                             Py.call("uninstall", id)
                             act.ui.post { self.refresh() }
@@ -184,6 +186,9 @@ fun installedScreen(act: MainActivity): AsyncList {
             })
         }
         if (out.isEmpty()) out.add(Entry("No addons yet", "Use Install from repository or install a zip") {})
+        else out.add(0, Entry("Check for add-on updates", "Update outdated add-ons from their repositories") {
+            act.checkAddonUpdates { self.refresh() }
+        })
         out
     }
     return self

@@ -436,6 +436,49 @@ def install_zip_url(url):
     return json.dumps({"messages": msgs})
 
 
+def check_updates():
+    """Installed add-ons whose repository has a newer version."""
+    _CACHE.clear()
+    out = []
+    for aid in sorted(os.listdir(addons_dir())):
+        if aid.startswith(SKIP_PREFIX):
+            continue
+        i = installed_info(aid)
+        if not i:
+            continue
+        f = _find_in_repos(aid)
+        if f and vt(f[0]["version"]) > vt(i["version"]):
+            out.append({"id": aid, "name": i["name"], "old": i["version"], "new": f[0]["version"]})
+    return json.dumps(out)
+
+
+def update_addon(aid):
+    """Re-install an add-on from its repository when a newer version exists (settings are kept)."""
+    msgs = []
+    try:
+        progress(2, "Checking %s…" % aid)
+        _CACHE.clear()
+        cur = installed_info(aid)
+        found = _find_in_repos(aid)
+        if not found:
+            msgs.append("Not found in any repo: " + aid)
+        else:
+            a, r = found
+            if cur and vt(a["version"]) <= vt(cur["version"]):
+                msgs.append("Already up to date: %s %s" % (aid, cur["version"]))
+            else:
+                label = "%s %s" % (aid, a["version"])
+                url = "%s/%s/%s-%s.zip" % (r["datadir"].rstrip("/"), aid, aid, a["version"])
+                data = http_get(url, 180, lambda f: progress(5 + 60 * f, "Downloading %s…" % label))
+                _install_zip(data, lambda f: progress(65 + 25 * f, "Installing %s…" % label))
+                msgs.append("Updated: %s %s -> %s" % (aid, cur["version"] if cur else "?", a["version"]))
+                _install_deps(aid, msgs, 90, 100)
+        progress(100, "Done")
+    except Exception as e:
+        msgs.append("Error: %s" % e)
+    return json.dumps({"messages": msgs})
+
+
 def uninstall(aid):
     p = os.path.join(addons_dir(), aid)
     if os.path.isdir(p) and os.path.realpath(p).startswith(os.path.realpath(addons_dir()) + os.sep):

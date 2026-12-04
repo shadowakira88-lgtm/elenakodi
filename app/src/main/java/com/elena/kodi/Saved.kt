@@ -168,9 +168,9 @@ private fun kindText(k: String) = when (k) {
     else -> "Link"
 }
 
-/** "Save to…": choose Movies / TV shows / Favourites, then a folder (new folders can be created at any depth). */
+/** "Add to…": choose Movies / TV shows / Favourites, then a folder (new folders can be created at any depth). */
 fun MainActivity.saveTo(item: SItem) {
-    overlay.showChoice("Save to", Saved.KINDS.map { it.second }, 0) { i -> pickSaveFolder(this, Saved.KINDS[i].first, emptyList(), item) }
+    overlay.showChoice("Add to", Saved.KINDS.map { it.second }, 0) { i -> pickSaveFolder(this, Saved.KINDS[i].first, emptyList(), item) }
 }
 
 private fun pickSaveFolder(act: MainActivity, kind: String, path: List<String>, item: SItem) {
@@ -178,10 +178,10 @@ private fun pickSaveFolder(act: MainActivity, kind: String, path: List<String>, 
     val where = (listOf(Saved.label(kind)) + path).joinToString(" / ")
     val labels = ArrayList<String>()
     val acts = ArrayList<() -> Unit>()
-    labels.add("Save here")
+    labels.add("Add here")
     acts.add {
         Saved.addItem(kind, path, item)
-        act.overlay.showMessage("Saved", "\"${item.title}\" saved to\n$where")
+        act.overlay.showMessage("Added", "\"${item.title}\" added to\n$where")
     }
     for (sub in f.folders) {
         labels.add("Folder: ${sub.name}")
@@ -254,7 +254,7 @@ fun savedScreen(act: MainActivity, kind: String, path: List<String>): ListScreen
                 self?.reload()
             }
         })
-        if (out.size == 1) out.add(0, Entry("Nothing saved here yet", "Long-press or press Menu on a video and choose \"Save to…\"") {})
+        if (out.size == 1) out.add(0, Entry("Nothing saved here yet", "Long-press or press Menu on a video and choose \"Add to…\"") {})
         out
     }
     self = s
@@ -275,7 +275,7 @@ fun historyScreen(act: MainActivity): ListScreen {
                     menu = {
                         listOf(
                             "Open" to { openSaved(act, it) },
-                            "Save to…" to { act.saveTo(it) },
+                            "Add to…" to { act.saveTo(it) },
                             "Remove from history" to {
                                 AddonHistory.remove(it)
                                 self?.reload()
