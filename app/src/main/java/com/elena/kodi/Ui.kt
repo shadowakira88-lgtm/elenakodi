@@ -187,7 +187,7 @@ class SeekBarView(c: Context) : View(c) {
         canvas.drawRoundRect(0f, cy - th / 2, w, cy + th / 2, th, th, p)
         p.color = Col.ACCENT
         canvas.drawRoundRect(0f, cy - th / 2, w * progress, cy + th / 2, th, th, p)
-        canvas.drawCircle(w * progress, cy, context.dp(7).toFloat(), p)
+        canvas.drawCircle(w * progress, cy, context.dp(if (dragging) 10 else 7).toFloat(), p)
         if (isFocused) {
             p.style = Paint.Style.STROKE
             p.strokeWidth = context.dp(2).toFloat()
@@ -197,13 +197,23 @@ class SeekBarView(c: Context) : View(c) {
         }
     }
 
+    var dragging = false
+        private set
+    var onScrub: ((Float) -> Unit)? = null
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.action) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                progress = e.x / width.coerceAtLeast(1)
+                dragging = true
+                progress = (e.x - paddingLeft) / (width - paddingLeft - paddingRight).coerceAtLeast(1)
+                onScrub?.invoke(progress)
             }
-            MotionEvent.ACTION_UP -> onSeek?.invoke(progress)
+            MotionEvent.ACTION_UP -> {
+                dragging = false
+                onSeek?.invoke(progress)
+            }
+            MotionEvent.ACTION_CANCEL -> dragging = false
         }
         return true
     }

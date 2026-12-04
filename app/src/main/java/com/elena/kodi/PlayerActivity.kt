@@ -14,6 +14,7 @@ import android.text.SpannableStringBuilder
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -60,6 +61,15 @@ class PlayerActivity : Activity(), Player.Listener {
     private lateinit var statusTv: TextView
     private lateinit var msgTv: TextView
     private lateinit var seek: SeekBarView
+    private lateinit var topPanel: LinearLayout
+    private lateinit var bottomPanel: LinearLayout
+    private lateinit var seekRow: LinearLayout
+    private val osdBtns = ArrayList<TextView>()
+    private var swX = 0f
+    private var swY = 0f
+    private var swPos = 0L
+    private var swTarget = 0L
+    private var swiping = false
     private lateinit var topBar: View
     private lateinit var bottomBar: View
 
@@ -161,7 +171,53 @@ class PlayerActivity : Activity(), Player.Listener {
             run()
             showOsd(true)
         }
+        osdBtns.add(t)
         return t
+    }
+
+    private fun btnBg(compact: Boolean): android.graphics.drawable.Drawable {
+        val sl = android.graphics.drawable.StateListDrawable()
+        sl.addState(intArrayOf(android.R.attr.state_focused), rounded(Color.parseColor("#33FFFFFF"), dp(6).toFloat(), Color.WHITE, dp(2)))
+        if (compact) sl.addState(intArrayOf(), rounded(Color.TRANSPARENT, dp(6).toFloat(), Color.TRANSPARENT, 0))
+        else sl.addState(intArrayOf(), rounded(Color.parseColor("#F20B0F16"), dp(10).toFloat(), Col.ACCENT, dp(2)))
+        return sl
+    }
+
+    private fun setTv(t: TextView, sp: Float) = t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp)
+
+    /** Small Kodi-like OSD (full width, thin strips) when VR is off; big centered panels in VR. */
+    private fun applyOsdStyle() {
+        if (!::topPanel.isInitialized) return
+        val c = !Prefs.vr
+        fun side(w: View, v: Float) {
+            val l = w as LinearLayout
+            (l.getChildAt(0).layoutParams as LinearLayout.LayoutParams).weight = v
+            (l.getChildAt(2).layoutParams as LinearLayout.LayoutParams).weight = v
+            l.requestLayout()
+        }
+        side(topBar, if (c) 0f else 1f)
+        side(bottomBar, if (c) 0f else 1f)
+        (topBar.layoutParams as FrameLayout.LayoutParams).topMargin = if (c) 0 else dp(36)
+        (bottomBar.layoutParams as FrameLayout.LayoutParams).bottomMargin = if (c) 0 else dp(30)
+        topPanel.setBackgroundColor(Color.parseColor(if (c) "#99000000" else "#CC1A1A1A"))
+        bottomPanel.setBackgroundColor(Color.parseColor(if (c) "#99262626" else "#CC3A3A3A"))
+        topPanel.setPadding(dp(if (c) 14 else 24), dp(if (c) 3 else 10), dp(if (c) 14 else 24), dp(if (c) 3 else 10))
+        bottomPanel.setPadding(dp(if (c) 14 else 24), dp(if (c) 2 else 12), dp(if (c) 14 else 24), dp(if (c) 2 else 12))
+        setTv(clockTv, if (c) 12f else 15f)
+        setTv(titleTv, if (c) 13f else 18f)
+        setTv(endsTv, if (c) 12f else 15f)
+        setTv(curTv, if (c) 12f else 15f)
+        setTv(durTv, if (c) 12f else 15f)
+        setTv(pauseTv, if (c) 12f else 15f)
+        setTv(statusTv, if (c) 10f else 12f)
+        for (b in osdBtns) {
+            setTv(b, if (c) 13f else 15f)
+            b.setPadding(dp(if (c) 9 else 14), dp(if (c) 3 else 7), dp(if (c) 9 else 14), dp(if (c) 3 else 7))
+            b.background = btnBg(c)
+        }
+        (seekRow.layoutParams as LinearLayout.LayoutParams).topMargin = dp(if (c) 0 else 8)
+        topBar.requestLayout()
+        bottomBar.requestLayout()
     }
 
     private fun buildUi() {
@@ -174,6 +230,7 @@ class PlayerActivity : Activity(), Player.Listener {
         ov = FrameLayout(this)
         ov.isClickable = true
         ov.setOnClickListener { if (osdOn) hideOsd() else showOsd(true) }
+        ov.setOnTouchListener { _, e -> overlayTouch(e) }
         vrc.addView(ov, FrameLayout.LayoutParams(MATCH, MATCH))
         setContentView(root)
 
@@ -197,6 +254,7 @@ class PlayerActivity : Activity(), Player.Listener {
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
         top.setBackgroundColor(panelBg)
+        topPanel = top
         top.setPadding(dp(24), dp(10), dp(24), dp(10))
         clockTv = tv(this, "", 15f, Col.TEXT)
         titleTv = tv(this, "", 18f, Col.TEXT, false)
@@ -216,6 +274,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.VERTICAL
         bottom.setBackgroundColor(Color.parseColor("#CC3A3A3A"))
+        bottomPanel = bottom
         bottom.setPadding(dp(24), dp(12), dp(24), dp(12))
 
         val r2 = LinearLayout(this)
@@ -244,12 +303,20 @@ class PlayerActivity : Activity(), Player.Listener {
         bottom.addView(r2, LinearLayout.LayoutParams(MATCH, WRAP))
 
         val r1 = LinearLayout(this)
+        seekRow = r1
         r1.gravity = Gravity.CENTER_VERTICAL
         pauseTv = tv(this, "❚❚", 15f, Col.TEXT)
         curTv = tv(this, "00:00", 15f)
         durTv = tv(this, "-00:00", 15f)
         seek = SeekBarView(this)
         seek.isFocusable = true
+        seek.onScrub = { f ->
+            val p = player
+            if (p != null && p.duration != C.TIME_UNSET) {
+                curTv.text = fmtTime((f * p.duration).toLong())
+                showOsd(false)
+            }
+        }
         seek.onSeek = { f ->
             val p = player
             if (p != null && p.duration != C.TIME_UNSET) p.seekTo((f * p.duration).toLong())
@@ -258,7 +325,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val clp = LinearLayout.LayoutParams(WRAP, WRAP)
         clp.leftMargin = dp(14)
         r1.addView(curTv, clp)
-        val slp = LinearLayout.LayoutParams(0, dp(28), 1f)
+        val slp = LinearLayout.LayoutParams(0, dp(34), 1f)
         slp.leftMargin = dp(12)
         slp.rightMargin = dp(12)
         r1.addView(seek, slp)
@@ -284,7 +351,53 @@ class PlayerActivity : Activity(), Player.Listener {
         ov.addView(msgTv, mlp)
 
         overlay = Overlay(this, ov)
+        applyOsdStyle()
         hideOsd()
+    }
+
+    // touch: tap = show/hide OSD, horizontal swipe = fast forward / backward (only when VR is off)
+    private fun overlayTouch(e: MotionEvent): Boolean {
+        if (Prefs.vr) return false
+        val p = player ?: return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swX = e.x
+                swY = e.y
+                swPos = p.currentPosition
+                swiping = false
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.x - swX
+                val dy = e.y - swY
+                if (!swiping && Math.abs(dx) > dp(24) && Math.abs(dx) > Math.abs(dy) * 1.4f) swiping = true
+                if (swiping) {
+                    val dur = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration
+                    val w = ov.width.coerceAtLeast(1)
+                    val delta = (dx / w * 150_000f).toLong()
+                    swTarget = (swPos + delta).coerceIn(0L, if (dur == Long.MAX_VALUE) Long.MAX_VALUE else dur)
+                    val sign = if (delta >= 0) "+" else "-"
+                    toast("$sign${fmtTime(Math.abs(delta))}   →   ${fmtTime(swTarget)}")
+                    showOsd(false)
+                    if (dur != Long.MAX_VALUE && dur > 0) seek.progress = swTarget.toFloat() / dur
+                    curTv.text = fmtTime(swTarget)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (swiping) {
+                    p.seekTo(swTarget)
+                    showOsd(true)
+                } else if (osdOn) hideOsd() else showOsd(true)
+                swiping = false
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                swiping = false
+                return true
+            }
+        }
+        return true
     }
 
     private fun toast(t: String) {
@@ -346,7 +459,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val spd = p.playbackParameters.speed.coerceAtLeast(0.1f)
         endsTv.text = "Ends: " + SimpleDateFormat("HH:mm", Locale.getDefault())
             .format(Date(System.currentTimeMillis() + ((dur - pos).coerceAtLeast(0) / spd).toLong()))
-        seek.progress = if (dur > 0) pos.toFloat() / dur else 0f
+        if (!seek.dragging && !swiping) seek.progress = if (dur > 0) pos.toFloat() / dur else 0f
         clockTv.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         val sb = StringBuilder()
         sb.append(if (p.isPlaying) "▶" else "❚❚")
@@ -380,6 +493,7 @@ class PlayerActivity : Activity(), Player.Listener {
             Prefs.vr, Prefs.vr3d, Cfg.ratioVals[Prefs.vrRatio.coerceIn(0, Cfg.ratioVals.size - 1)],
             Prefs.videoZoom(), Prefs.offsets(), Prefs.boxW(), Prefs.boxH(), Prefs.aspect
         )
+        applyOsdStyle()
         vrc.configure(Prefs.vr, Prefs.uiScale(), Prefs.offsets(), Prefs.boxW(), Prefs.boxH())
         applySubStyle()
     }
@@ -446,21 +560,115 @@ class PlayerActivity : Activity(), Player.Listener {
         for (u in extraSubs) loadRemoteSub(u)
     }
 
-    private fun loadRemoteSub(u: String) {
+    private fun loadRemoteSub(u: String, saveLang: String? = null) {
         Thread {
             try {
-                val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
-                c.connectTimeout = 15000
-                c.readTimeout = 20000
-                c.setRequestProperty("User-Agent", "Kodi/21.0 ElenaKodi")
-                val bytes = c.inputStream.use { it.readBytes() }
-                val name = u.substringBefore('?').substringAfterLast('/').ifEmpty { "sarikata.srt" }
+                val bytes = SubSearch.download(u)
+                var name = u.substringBefore('?').substringAfterLast('/').ifEmpty { "sarikata.srt" }
+                if (saveLang != null) {
+                    name = "${SubSearch.langName(saveLang)} (online)"
+                    saveSubToDisk(bytes, saveLang)
+                }
                 ui.post {
                     extSubs = extSubs + SubSource(name, name.lowercase(), null, bytes)
                     if (subMode == 0 && Prefs.subAuto) selectExternal(extSubs.size - 1)
                 }
             } catch (e: Exception) {
                 // abaikan
+            }
+        }.start()
+    }
+
+    /** Keep the downloaded subtitle next to the video (found again automatically next time). */
+    private fun saveSubToDisk(bytes: ByteArray, lang: String) {
+        val cp = curPath()?.let { cleanUrl(it) }
+        var dir: File? = null
+        var base = "subtitle"
+        if (cp != null && cp.startsWith("/")) {
+            val v = File(cp)
+            dir = v.parentFile
+            base = v.nameWithoutExtension
+        } else {
+            base = (intent.getStringExtra("title") ?: "subtitle").replace(Regex("[^A-Za-z0-9._ -]"), "_")
+        }
+        val targets = listOfNotNull(dir, File(getExternalFilesDir(null) ?: filesDir, "subs"))
+        for (d in targets) {
+            try {
+                d.mkdirs()
+                File(d, "$base.$lang.srt").writeBytes(bytes)
+                ui.post { toast("Subtitle saved: ${d.name}/$base.$lang.srt") }
+                return
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    private fun promptText(title: String, def: String, cb: (String) -> Unit) {
+        val et = android.widget.EditText(this)
+        et.setText(def)
+        et.setSingleLine(true)
+        android.app.AlertDialog.Builder(this).setTitle(title).setView(et)
+            .setPositiveButton("OK") { _, _ -> et.text.toString().trim().takeIf { it.isNotEmpty() }?.let(cb) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun searchSubsOnline() {
+        val raw = intent.getStringExtra("title")?.takeIf { it.isNotEmpty() } ?: titleOf(curPath() ?: "")
+        val g = SubSearch.guess(raw)
+        val fromFile = curPath()?.let { SubSearch.guess(titleOf(cleanUrl(it))) }
+        val best = if (g.first.length >= 2) g else (fromFile ?: g)
+        subTitleSearch(best.first, best.second, best.third)
+    }
+
+    private fun subTitleSearch(query: String, s0: Int, e0: Int) {
+        val st = overlay.showMessage("Subtitles", "Searching \"$query\"…", null)
+        Thread {
+            val res = SubSearch.findTitles(query)
+            ui.post {
+                overlay.dismiss()
+                val labels = res.map { "${it.name} ${if (it.year.isNotEmpty()) "(${it.year})" else ""} · ${it.type}" } + "Type another name…"
+                if (res.isEmpty()) {
+                    overlay.showChoice("No title found for \"$query\"", listOf("Type another name…"), 0) {
+                        promptText("Search title", query) { q -> subTitleSearch(q, s0, e0) }
+                    }
+                } else overlay.showChoice("Which title?", labels, 0) { i ->
+                    if (i >= res.size) promptText("Search title", query) { q -> subTitleSearch(q, s0, e0) }
+                    else pickEpisodeThenSubs(res[i], s0, e0)
+                }
+            }
+        }.start()
+    }
+
+    private fun pickEpisodeThenSubs(t: SubSearch.Title, s0: Int, e0: Int) {
+        if (t.type != "series") return listSubs(t, 0, 0)
+        if (s0 > 0 && e0 > 0) return listSubs(t, s0, e0)
+        promptText("Season x Episode (e.g. 1x3)", "1x1") { v ->
+            val m = Regex("(\\d+)\\D+(\\d+)").find(v)
+            if (m == null) toast("Use format 1x3") else listSubs(t, m.groupValues[1].toInt(), m.groupValues[2].toInt())
+        }
+    }
+
+    private fun listSubs(t: SubSearch.Title, season: Int, ep: Int) {
+        overlay.showMessage("Subtitles", "Getting subtitle list…", null)
+        Thread {
+            val subs = SubSearch.subtitles(t, season, ep)
+            ui.post {
+                overlay.dismiss()
+                if (subs.isEmpty()) {
+                    overlay.showMessage("Subtitles", "No subtitles found for ${t.name}${if (t.type == "series") " S${season}E$ep" else ""}.")
+                    return@post
+                }
+                val byLang = subs.groupBy { it.lang }
+                val pref = listOf("may", "msa", "ms", "ind", "eng", "en")
+                val langs = byLang.keys.sortedWith(compareBy({ val i = pref.indexOf(it.lowercase()); if (i < 0) 99 else i }, { it }))
+                overlay.showChoice("Language", langs.map { "${SubSearch.langName(it)}  (${byLang.getValue(it).size})" }, 0) { li ->
+                    val l = langs[li]
+                    val files = byLang.getValue(l).take(25)
+                    overlay.showChoice("${SubSearch.langName(l)}: pick a file", files.mapIndexed { i, _ -> "${SubSearch.langName(l)} #${i + 1}" }, 0) { fi ->
+                        toast("Downloading subtitle…")
+                        loadRemoteSub(files[fi].url, l)
+                    }
+                }
             }
         }.start()
     }
@@ -780,6 +988,8 @@ class PlayerActivity : Activity(), Player.Listener {
             labels.add("Embedded: ${e.label}")
             acts.add { selectEmbedded(e) }
         }
+        labels.add("Search subtitles online…")
+        acts.add { searchSubsOnline() }
         labels.add("Load subtitle from file…")
         acts.add { pickSubFile() }
         labels.add("Subtitle settings…")
