@@ -352,7 +352,7 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         cb?.invoke()
     }
 
-    private fun open(title: String, body: View) {
+    private fun open(title: String, body: View, width: Int = ctx.dp(420), pad: Int = 18) {
         dismiss()
         val bg = FrameLayout(ctx)
         bg.setBackgroundColor(Col.SCRIM)
@@ -361,14 +361,14 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         val card = LinearLayout(ctx)
         card.orientation = LinearLayout.VERTICAL
         card.background = rounded(Col.CARD, ctx.dp(6).toFloat(), Col.BORDER, ctx.dp(2))
-        card.setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(14))
+        card.setPadding(ctx.dp(pad), ctx.dp(14), ctx.dp(pad), ctx.dp(14))
         card.isClickable = true
         val t = tv(ctx, title, 20f, Col.ACCENT, true)
         t.gravity = Gravity.CENTER_HORIZONTAL
         t.setPadding(0, 0, 0, ctx.dp(10))
         card.addView(t)
         card.addView(body)
-        bg.addView(card, FrameLayout.LayoutParams(ctx.dp(420), WRAP, Gravity.CENTER))
+        bg.addView(card, FrameLayout.LayoutParams(width, WRAP, Gravity.CENTER))
         host.addView(bg, FrameLayout.LayoutParams(MATCH, MATCH))
         root = bg
     }
@@ -401,6 +401,173 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         cancelCb = onCancel
         val target = rows.getOrNull(selected) ?: rows.firstOrNull()
         target?.post { target.requestFocusFromTouch() }
+    }
+
+    /**
+     * In-app keyboard. It lives inside the host view, so VR mode draws it in both eyes (the system
+     * keyboard and dialogs cannot be split). Works with touch, D-pad / gamepad (A = type) and number keys.
+     */
+    fun showKeyboard(title: String, default: String, onCancel: (() -> Unit)? = null, onDone: (String) -> Unit) {
+        val sb = StringBuilder(default)
+        var shift = false
+        var symbols = false
+        val hostH = host.height.takeIf { it > 0 } ?: ctx.resources.displayMetrics.heightPixels
+        val hostW = host.width.takeIf { it > 0 } ?: ctx.resources.displayMetrics.widthPixels
+        val cardW = minOf(ctx.dp(480), hostW - ctx.dp(12))
+        val kh = ((hostH - ctx.dp(100)) / 7).coerceIn(ctx.dp(26), ctx.dp(40))
+
+        val field = tv(ctx, "", 18f, Col.TEXT, true)
+        field.setSingleLine(true)
+        field.ellipsize = TextUtils.TruncateAt.START
+        field.gravity = Gravity.CENTER_VERTICAL
+        field.setPadding(ctx.dp(10), 0, ctx.dp(10), 0)
+        field.background = rounded(Color.parseColor("#14181F"), ctx.dp(4).toFloat(), Col.BORDER, ctx.dp(1))
+        fun refresh() {
+            field.text = sb.toString() + "|"
+        }
+        refresh()
+
+        val letters = listOf(
+            "1 2 3 4 5 6 7 8 9 0", "q w e r t y u i o p", "a s d f g h j k l DEL",
+            "SHIFT z x c v b n m . -", "SYM / : SPACE _ Paste Clear"
+        ).map { it.split(" ") }
+        val syms = listOf(
+            "1 2 3 4 5 6 7 8 9 0", "@ # \$ % & * ( ) + =", "! ? \" ' ; , < > ~ DEL",
+            "[ ] { } | ^ ` . - _", "ABC / : SPACE _ Paste Clear"
+        ).map { it.split(" ") }
+
+        val keysBox = LinearLayout(ctx)
+        keysBox.orientation = LinearLayout.VERTICAL
+
+        fun focusTag(tag: String) {
+            for (r in 0 until keysBox.childCount) {
+                val row = keysBox.getChildAt(r) as LinearLayout
+                for (k in 0 until row.childCount) {
+                    val v = row.getChildAt(k)
+                    if (v.tag == tag) {
+                        v.requestFocusFromTouch()
+                        return
+                    }
+                }
+            }
+        }
+
+        lateinit var rebuild: (String?) -> Unit
+        fun press(k: String) {
+            when (k) {
+                "DEL" -> if (sb.isNotEmpty()) sb.deleteCharAt(sb.length - 1)
+                "SHIFT" -> {
+                    shift = !shift
+                    rebuild("SHIFT")
+                }
+                "SYM" -> {
+                    symbols = true
+                    rebuild("ABC")
+                }
+                "ABC" -> {
+                    symbols = false
+                    rebuild("SYM")
+                }
+                "SPACE" -> sb.append(' ')
+                "Clear" -> sb.setLength(0)
+                "Paste" -> try {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    val t = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
+                    sb.append(t.replace("\n", " ").trim())
+                } catch (e: Exception) {
+                }
+                else -> {
+                    sb.append(if (shift) k.uppercase() else k)
+                    if (shift) {
+                        shift = false
+                        rebuild(null)
+                    }
+                }
+            }
+            refresh()
+        }
+
+        rebuild = { keep ->
+            keysBox.removeAllViews()
+            for (row in if (symbols) syms else letters) {
+                val rl = LinearLayout(ctx)
+                rl.orientation = LinearLayout.HORIZONTAL
+                for (k in row) {
+                    val fr = FocusRow(ctx)
+                    fr.setPadding(0, 0, 0, 0)
+                    fr.tag = k
+                    fr.background = rounded(Color.parseColor("#2A2F38"), ctx.dp(4).toFloat())
+                    fr.foreground = focusBg(ctx)
+                    val label = when (k) {
+                        "DEL" -> "\u232B"
+                        "SHIFT" -> if (shift) "\u21EA" else "\u21E7"
+                        "SYM" -> "?123"
+                        "SPACE" -> "space"
+                        else -> if (shift && k.length == 1) k.uppercase() else k
+                    }
+                    val t = tv(ctx, label, if (k.length > 1) 14f else 17f, Col.TEXT, k.length > 1)
+                    fr.addView(t)
+                    fr.onFocus = { has -> t.setTextColor(if (has) Col.ACCENT else Col.TEXT) }
+                    fr.onActivate = { press(k) }
+                    val w = when (k) {
+                        "SPACE" -> 3f
+                        "SYM", "ABC", "Paste", "Clear", "SHIFT", "DEL" -> 1.5f
+                        else -> 1f
+                    }
+                    rl.addView(fr, LinearLayout.LayoutParams(0, kh, w).also { it.setMargins(1, 1, 1, 1) })
+                }
+                keysBox.addView(rl, LinearLayout.LayoutParams(MATCH, WRAP))
+            }
+            if (keep != null) keysBox.post { focusTag(keep) }
+        }
+        rebuild(null)
+
+        val actions = LinearLayout(ctx)
+        actions.orientation = LinearLayout.HORIZONTAL
+        fun action(label: String, color: Int, go: () -> Unit) {
+            val fr = FocusRow(ctx)
+            fr.setPadding(0, 0, 0, 0)
+            fr.background = rounded(Color.parseColor("#2A2F38"), ctx.dp(4).toFloat())
+            fr.foreground = focusBg(ctx)
+            val t = tv(ctx, label, 17f, color, true)
+            fr.addView(t)
+            fr.onActivate = go
+            actions.addView(fr, LinearLayout.LayoutParams(0, kh, 1f).also { it.setMargins(1, 3, 1, 1) })
+        }
+        action("Cancel", Col.TEXT) { dismiss() }
+        action("OK", Col.ACCENT) {
+            cancelCb = null
+            dismiss()
+            onDone(sb.toString())
+        }
+
+        // Number keys / letters from a remote or physical keyboard type directly.
+        val col = object : LinearLayout(ctx) {
+            override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+                if (e.action == KeyEvent.ACTION_DOWN) {
+                    if (e.keyCode == KeyEvent.KEYCODE_DEL) {
+                        if (sb.isNotEmpty()) sb.deleteCharAt(sb.length - 1)
+                        refresh()
+                        return true
+                    }
+                    val c = e.unicodeChar
+                    if (c >= 32 && e.keyCode != KeyEvent.KEYCODE_ENTER && e.keyCode != KeyEvent.KEYCODE_NUMPAD_ENTER && !e.isCtrlPressed) {
+                        sb.append(c.toChar())
+                        refresh()
+                        return true
+                    }
+                }
+                return super.dispatchKeyEvent(e)
+            }
+        }
+        col.orientation = LinearLayout.VERTICAL
+        col.addView(field, LinearLayout.LayoutParams(MATCH, kh).also { it.bottomMargin = ctx.dp(4) })
+        col.addView(keysBox, LinearLayout.LayoutParams(MATCH, WRAP))
+        col.addView(actions, LinearLayout.LayoutParams(MATCH, WRAP))
+
+        open(title, col, cardW, 8)
+        cancelCb = onCancel
+        col.post { focusTag("q") }
     }
 
     fun showSettings(title: String, items: List<SettingItem>, after: () -> Unit = {}) {

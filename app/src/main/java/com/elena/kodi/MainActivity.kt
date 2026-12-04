@@ -308,6 +308,10 @@ class MainActivity : Activity() {
     }
 
     fun promptUrl() {
+        if (Prefs.vr) {
+            overlay.showKeyboard("Open URL", "https://") { v -> v.trim().takeIf { it.isNotEmpty() }?.let { playPaths(listOf(it), 0) } }
+            return
+        }
         val et = EditText(this)
         et.setSingleLine()
         et.hint = "https://…"
@@ -361,6 +365,10 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------- addon Kodi
 
     fun promptText(title: String, default: String, cb: (String) -> Unit) {
+        if (Prefs.vr) {
+            overlay.showKeyboard(title, default) { v -> v.trim().takeIf { it.isNotEmpty() }?.let(cb) }
+            return
+        }
         val et = EditText(this)
         et.setText(default)
         et.setSingleLine()

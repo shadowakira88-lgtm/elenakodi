@@ -604,6 +604,10 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     private fun promptText(title: String, def: String, cb: (String) -> Unit) {
+        if (Prefs.vr) {
+            overlay.showKeyboard(title, def) { v -> v.trim().takeIf { it.isNotEmpty() }?.let(cb) }
+            return
+        }
         val et = android.widget.EditText(this)
         et.setText(def)
         et.setSingleLine(true)

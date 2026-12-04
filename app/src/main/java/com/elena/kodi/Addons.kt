@@ -60,6 +60,10 @@ class PyUi {
 
     fun input(title: String, default: String): String {
         return onUi<String> { done ->
+            if (Prefs.vr) {
+                a().overlay.showKeyboard(title, default, { done("\u0000cancel") }) { done(it) }
+                return@onUi
+            }
             val et = EditText(a())
             et.setText(default)
             et.setSingleLine()
