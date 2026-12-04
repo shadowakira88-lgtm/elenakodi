@@ -174,7 +174,8 @@ private fun metaEntries(act: MainActivity, base: String, metas: JSONArray): List
                 sub = bits.joinToString(" · "),
                 thumb = if (poster.isNotEmpty()) "img:$poster" else null,
                 fanart = if (bg.isNotEmpty()) "img:$bg" else null,
-                plot = m.optString("description", "")
+                plot = m.optString("description", ""),
+                save = SItem(name, "stremio", "$type|$id|$base", "", if (poster.isNotEmpty()) "img:$poster" else "")
             ) {
                 if (type == "movie") act.push(stremioStreams(act, type, id, name)) else act.push(stremioMeta(act, base, type, id, name))
             }
@@ -448,6 +449,7 @@ private fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: Stri
 }
 
 private fun playStream(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {
+    AddonHistory.add(SItem(display, "stremio", "$type|$id|", "", ""))
     val url = s.optString("url", "")
     if (url.isEmpty()) {
         val yt = s.optString("ytId", "")

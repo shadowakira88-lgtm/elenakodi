@@ -188,3 +188,25 @@ fun vpnScreen(act: MainActivity): ListScreen {
         out
     }
 }
+
+fun vpnLabel(): String =
+    if (Vpn.active != null) "VPN: ON (${Vpn.active!!.removeSuffix(".conf")}) · change" else "VPN: OFF · connect…"
+
+/** Quick VPN picker for the Options menu: turn on with an imported config, switch, or turn off. */
+fun MainActivity.vpnQuick() {
+    val labels = ArrayList<String>()
+    val acts = ArrayList<() -> Unit>()
+    val act = this
+    if (Vpn.active != null) {
+        labels.add("Turn VPN OFF")
+        acts.add { act.vpnDisconnect() }
+    }
+    for (f in Vpn.configs(this)) {
+        if (Vpn.active == f.name) continue
+        labels.add("Connect: " + f.name.removeSuffix(".conf"))
+        acts.add { act.vpnConnect(f.name) }
+    }
+    labels.add(if (Vpn.configs(this).isEmpty()) "Add a config (VPN settings)…" else "VPN settings…")
+    acts.add { act.push(vpnScreen(act)) }
+    overlay.showChoice("VPN", labels, 0) { i -> acts[i]() }
+}

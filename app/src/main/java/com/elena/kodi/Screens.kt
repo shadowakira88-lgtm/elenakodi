@@ -43,7 +43,8 @@ abstract class Screen(val act: MainActivity) {
             labels.add("Back")
             acts.add { act.onBackPressedCompat() }
         }
-        if (labels.isEmpty()) return
+        labels.add(vpnLabel())
+        acts.add { act.vpnQuick() }
         act.overlay.showChoice("Options", labels, -1) { i -> acts[i]() }
     }
 }
@@ -60,6 +61,7 @@ class Entry(
     val videoPath: String? = null,
     val ref: MetaRef? = null,
     val menu: (() -> List<Pair<String, () -> Unit>>)? = null,
+    val save: SItem? = null,
     val onClick: () -> Unit
 )
 
@@ -303,6 +305,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             val nm = File(d).name.ifEmpty { d }
             sub(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) }
         }
+        sub(if (kind == "movies") "Saved movies" else "Saved TV shows") { act.push(savedScreen(act, kind, emptyList())) }
         sub("+ Add folder…") {
             if (!act.hasAccess()) {
                 act.requestAccess()
@@ -314,9 +317,13 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     }
 
     override fun onContext() {
-        val labels = listOf(if (Prefs.vr) "Turn VR Mode OFF" else "Turn VR Mode ON", "Check for updates")
+        val labels = listOf(if (Prefs.vr) "Turn VR Mode OFF" else "Turn VR Mode ON", vpnLabel(), "Check for updates")
         act.overlay.showChoice("Options", labels, -1) { i ->
-            if (i == 0) setVr(!Prefs.vr) else act.checkUpdate(true)
+            when (i) {
+                0 -> setVr(!Prefs.vr)
+                1 -> act.vpnQuick()
+                else -> act.checkUpdate(true)
+            }
         }
     }
 
@@ -346,7 +353,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             1 -> folderEntries("tv")
             2 -> {
                 sub("Stremio") { act.push(stremioHome(act)) }
+                sub("Favourites") { act.push(savedScreen(act, "fav", emptyList())) }
                 sub("My add-ons") { act.push(installedScreen(act)) }
+                sub("History") { act.push(historyScreen(act)) }
                 sub("Install from repository") { act.push(reposScreen(act)) }
                 sub("Install from zip (URL)") {
                     act.promptText("Repo / add-on zip URL", "https://") { u -> act.installZip(u) }
@@ -727,8 +736,15 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
                 acts.add(e.onClick)
             }
         }
+        val sv = e?.save
+        if (sv != null) {
+            labels.add("Save to…")
+            acts.add { act.saveTo(sv) }
+        }
         labels.add("Refresh list")
         acts.add { reload() }
+        labels.add(vpnLabel())
+        acts.add { act.vpnQuick() }
         if (act.depth() > 1) {
             labels.add("Go to Home")
             acts.add { act.goHome() }
@@ -771,6 +787,7 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
             progress = prog,
             videoPath = v.path,
             ref = ref,
+            save = SItem(name, "file", v.path, "", v.path),
             menu = {
                 val l = ArrayList<Pair<String, () -> Unit>>()
                 l.add(Pair("Play") { act.playPaths(paths, i) })
@@ -782,6 +799,7 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
                             (if (cur != null && cur.dur > 0) "\nResume: ${fmtTime(cur.pos)} / ${fmtTime(cur.dur)}" else "")
                     )
                 })
+                l.add(Pair("Save to…") { act.saveTo(SItem(name, "file", v.path, "", v.path)) })
                 if (ref != null) {
                     l.add(Pair("Refresh details & fan art") {
                         Meta.forget(act, ref)

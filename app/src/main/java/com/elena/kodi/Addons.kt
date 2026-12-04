@@ -256,7 +256,12 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
                 sub = plotFull.take(90),
                 thumb = if (thumb.isNotEmpty()) "img:$thumb" else null,
                 fanart = if (fan.isNotEmpty()) "img:$fan" else null,
-                plot = plotFull
+                plot = plotFull,
+                save = SItem(
+                    label.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), ""),
+                    if (folder) "pluginfolder" else "plugin", url, "",
+                    if (thumb.isNotEmpty()) "img:$thumb" else ""
+                )
             ) {
                 if (folder) act.push(pluginScreen(act, url, label)) else act.resolveAndPlay(url, label)
             }

@@ -437,6 +437,7 @@ class MainActivity : Activity() {
             startPlayer(url, title, emptyList(), "")
             return
         }
+        AddonHistory.add(SItem(title.ifEmpty { url }, "plugin", url))
         var res: org.json.JSONObject? = null
         runBusy("Preparing stream…", { res = org.json.JSONObject(Py.call("run", url)) }) {
             val r = res
