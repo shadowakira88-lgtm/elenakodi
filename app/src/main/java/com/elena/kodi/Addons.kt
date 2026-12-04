@@ -283,7 +283,12 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
 fun pluginScreen(act: MainActivity, url: String, title: String): AsyncList =
     AsyncList(act, title.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), "")) {
         pluginEntries(act, JSONObject(Py.call("run", url)))
-    }.also { it.enableDetail() }
+    }.also {
+        it.enableDetail()
+        if (url.startsWith("plugin://")) {
+            it.saveHere = SItem(title.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), "").ifEmpty { url }, "pluginfolder", url)
+        }
+    }
 
 fun addonSettings(act: MainActivity, id: String, name: String) {
     Thread {

@@ -734,6 +734,9 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
 
     private var lastPos = -1
 
+    /** The folder this screen shows; Options offers "Add this folder to…" for it. */
+    var saveHere: SItem? = null
+
     override fun onContext() {
         val sel = list.selectedItemPosition
         val e = entries.getOrNull(if (sel >= 0) sel else lastPos)
@@ -753,8 +756,13 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         }
         val sv = e?.save
         if (sv != null) {
-            labels.add("Add to…")
+            labels.add(if (sv.kind == "pluginfolder" || sv.kind == "dir") "Add folder to…" else "Add to…")
             acts.add { act.saveTo(sv) }
+        }
+        val here = saveHere
+        if (here != null) {
+            labels.add("Add this folder to…")
+            acts.add { act.saveTo(here) }
         }
         labels.add("Refresh list")
         acts.add { reload() }
@@ -843,6 +851,7 @@ fun videoListScreen(act: MainActivity, title: String, vids: List<VideoItem>, met
 fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: String): ListScreen {
     if (kind != "tv") {
         return ListScreen(act, name) { videoEntries(act, MediaDirs.videos(path)) }.enableDetail()
+            .also { it.saveHere = SItem(name, "dir", path) }
     }
     return ListScreen(act, name) {
         val vids = MediaDirs.videos(path)
@@ -861,7 +870,8 @@ fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: Strin
                 out.add(
                     Entry(
                         title = s, sub = "${eps.size} episodes", videoPath = eps.first().path,
-                        ref = MetaRef(s, true, base + s, true, null)
+                        ref = MetaRef(s, true, base + s, true, null),
+                        save = SItem(s, "dir", base + s)
                     ) { act.push(videoListScreen(act, s, eps, false)) }
                 )
             }
@@ -870,7 +880,7 @@ fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: Strin
             }
             out
         }
-    }.enableDetail()
+    }.enableDetail().also { it.saveHere = SItem(name, "dir", path) }
 }
 
 fun recentScreen(act: MainActivity): ListScreen = ListScreen(act, "Recent") {
@@ -942,6 +952,7 @@ class FileBrowserScreen(act: MainActivity, private val pickExt: String = ".zip",
     private fun go(d: File?) {
         cur = d
         subTv.text = d?.absolutePath ?: ""
+        if (zipPick == null) saveHere = d?.let { SItem(it.name.ifEmpty { it.absolutePath }, "dir", it.absolutePath) }
         reload()
         list.setSelection(0)
     }

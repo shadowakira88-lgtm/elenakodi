@@ -148,6 +148,8 @@ fun openSaved(act: MainActivity, i: SItem) {
         else act.overlay.showMessage("Not found", "This file is gone:\n${i.data}")
         "plugin" -> act.resolveAndPlay(i.data, i.title)
         "pluginfolder" -> act.push(pluginScreen(act, i.data, i.title))
+        "dir" -> if (java.io.File(i.data).isDirectory) act.push(mediaFolderScreen(act, "tv", i.title, i.data))
+        else act.overlay.showMessage("Not found", "This folder is gone:\n${i.data}")
         "url" -> act.startPlayer(i.data, i.title, emptyList(), "")
         "stremio" -> {
             val p = i.data.split("|")
@@ -164,6 +166,7 @@ private fun kindText(k: String) = when (k) {
     "file" -> "Local file"
     "plugin" -> "Add-on video"
     "pluginfolder" -> "Add-on folder"
+    "dir" -> "Folder"
     "stremio" -> "Stremio"
     else -> "Link"
 }
