@@ -305,6 +305,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             val nm = File(d).name.ifEmpty { d }
             sub(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) }
         }
+        sub("Paired devices") { act.push(pairedDevicesScreen(act)) }
         sub(if (kind == "movies") "Saved movies" else "Saved TV shows") { act.push(savedScreen(act, kind, emptyList())) }
         sub("+ Add folder…") {
             if (!act.hasAccess()) {
@@ -757,7 +758,7 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         }
         val sv = e?.save
         if (sv != null) {
-            labels.add(if (sv.kind == "pluginfolder" || sv.kind == "dir" || sv.kind == "stremiocat") "Add folder to…" else "Add to…")
+            labels.add(if (sv.kind in setOf("pluginfolder", "dir", "stremiocat", "peerdir")) "Add folder to…" else "Add to…")
             acts.add { act.saveTo(sv) }
         }
         val here = saveHere
@@ -1267,6 +1268,7 @@ fun addonsPanel(act: MainActivity): PanelScreen {
 fun filesPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("Browse files", "files", "Browse storage and play any video.", { act.push(FileBrowserScreen(act)) }),
+        navRow("Paired devices", "files", "Play videos from phones paired in Elena Explorer.", { act.push(pairedDevicesScreen(act)) }),
         navRow("Open URL / stream link", "files", "http(s) link: mp4, mkv, m3u8, mpd.", { act.promptUrl() })
     )
     return PanelScreen(act, "File manager", rows, "files", "Browse files and open stream links.")

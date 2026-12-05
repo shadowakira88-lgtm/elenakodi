@@ -150,6 +150,7 @@ fun openSaved(act: MainActivity, i: SItem) {
         "pluginfolder" -> act.push(pluginScreen(act, i.data, i.title))
         "dir" -> if (java.io.File(i.data).isDirectory) act.push(mediaFolderScreen(act, "tv", i.title, i.data))
         else act.overlay.showMessage("Not found", "This folder is gone:\n${i.data}")
+        "peerfile", "peerdir" -> openPeerSaved(act, i)
         "stremiocat" -> {
             val p = i.data.split("|")
             act.push(stremioCatalog(act, p.getOrElse(0) { "" }, p.getOrElse(1) { "movie" }, p.getOrElse(2) { "" }, i.title, null, 0))
@@ -172,6 +173,8 @@ private fun kindText(k: String) = when (k) {
     "pluginfolder" -> "Add-on folder"
     "dir" -> "Folder"
     "stremiocat" -> "Stremio catalog"
+    "peerfile" -> "Paired device video"
+    "peerdir" -> "Paired device folder"
     "stremio" -> "Stremio"
     else -> "Link"
 }

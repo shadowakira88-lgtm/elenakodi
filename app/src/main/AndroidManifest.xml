@@ -17,6 +17,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- read the devices paired in Elena Explorer (same signing key) -->
+    <permission
+        android:name="com.elena.explorer.permission.PEERS"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.elena.explorer.permission.PEERS" />
+
+    <queries>
+        <package android:name="com.elena.explorer" />
+        <provider android:authorities="com.elena.explorer.peers" />
+    </queries>
+
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
