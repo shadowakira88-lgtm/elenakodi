@@ -36,9 +36,49 @@ _CACHE = {}
 _STR_CACHE = {}
 
 
+_orig_getaddrinfo = None
+
+
+def _install_dns():
+    """Route add-on host lookups through ElenaKodi's in-app DNS (when enabled in System Settings)."""
+    global _orig_getaddrinfo
+    import socket
+    if _orig_getaddrinfo is not None:
+        return
+    _orig_getaddrinfo = socket.getaddrinfo
+    try:
+        from java import jclass
+        appdns = jclass("com.elena.kodi.AppDns")
+    except Exception:
+        return
+
+    def patched(host, *args, **kw):
+        try:
+            if isinstance(host, bytes):
+                host = host.decode("ascii", "ignore")
+            if host and isinstance(host, str) and not re.match(r"^[0-9.]+$", host) and ":" not in host \
+                    and host != "localhost":
+                ips = appdns.pyLookup(host)
+                if ips is not None and len(ips) > 0:
+                    out = []
+                    for ip in ips:
+                        try:
+                            out.extend(_orig_getaddrinfo(str(ip), *args, **kw))
+                        except Exception:
+                            pass
+                    if out:
+                        return out
+        except Exception:
+            pass
+        return _orig_getaddrinfo(host, *args, **kw)
+
+    socket.getaddrinfo = patched
+
+
 def init(root):
     global ROOT
     ROOT = root
+    _install_dns()
     for d in ("addons", "userdata/addon_data", "temp"):
         os.makedirs(os.path.join(ROOT, d), exist_ok=True)
 

@@ -1280,6 +1280,7 @@ fun systemSettingsScreen(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("VR settings", "vr", "Eye distance, shifts, per-eye calibration, UI size, zoom, 3D format and aspect.", { act.push(vrPanel(act)) }),
         navRow("View settings", "interface", "Shift and zoom the picture without VR. Does not affect VR settings.", { act.push(viewPanel(act)) }),
+        navRow("DNS (this app only)", "system", "Use OpenDNS, Cloudflare, Google… only inside ElenaKodi. Other apps are not affected.", { act.push(dnsScreen(act)) }),
         navRow("Device & formats", "system", "Your chipset and which video formats it can play. Streams it can't play are hidden.", { act.push(deviceInfoScreen(act)) }),
         navRow("VPN (Proton)", "system", "Connect WireGuard VPN for this app only (Proton VPN config).", { act.push(vpnScreen(act)) }),
         navRow("Keypad mapping", "system", "Map D-pad, Confirm, Back and Menu for the app menus. Does not affect video controls.", { act.push(sysControlsPanel(act)) }),

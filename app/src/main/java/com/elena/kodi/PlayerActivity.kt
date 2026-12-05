@@ -504,11 +504,8 @@ class PlayerActivity : Activity(), Player.Listener {
         val rf = DefaultRenderersFactory(this)
             .setExtensionRendererMode(Prefs.ffmpeg.coerceIn(0, 2))
             .setEnableDecoderFallback(true)
-        val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+        val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(Http.client)
             .setUserAgent("Kodi/21.0 (Linux; Android) ElenaKodi")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(20000)
-            .setReadTimeoutMs(25000)
             .setDefaultRequestProperties(headerMap(paths[startIndex]))
         val msf = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
             androidx.media3.datasource.DefaultDataSource.Factory(this, http)

@@ -12,13 +12,14 @@ import java.util.concurrent.ConcurrentHashMap
 
 object Net {
     fun get(url: String, timeout: Int = 15000): String? = try {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = timeout
-        c.readTimeout = timeout
-        c.instanceFollowRedirects = true
-        c.setRequestProperty("User-Agent", "ElenaKodi/1.0 (Android)")
-        c.setRequestProperty("Accept", "application/json")
-        if (c.responseCode !in 200..299) null else c.inputStream.bufferedReader().use { it.readText() }
+        val cl = Http.client.newBuilder()
+            .connectTimeout(timeout.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(timeout.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+        val req = okhttp3.Request.Builder().url(url)
+            .header("User-Agent", "ElenaKodi/1.0 (Android)")
+            .header("Accept", "application/json").build()
+        cl.newCall(req).execute().use { r -> if (!r.isSuccessful) null else r.body?.string() }
     } catch (e: Exception) {
         null
     }
