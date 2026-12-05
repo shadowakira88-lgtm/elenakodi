@@ -192,7 +192,7 @@ fun stremioHome(act: MainActivity): AsyncList = AsyncList(act, "Stremio") {
     })
     val cats = Stremio.catalogs()
     for (c in cats.filter { it.browsable }) {
-        out.add(Entry(c.name, "${c.addon} · ${c.type}") {
+        out.add(Entry(c.name, "${c.addon} · ${c.type}", save = SItem("${c.name} (${c.type})", "stremiocat", "${c.base}|${c.type}|${c.id}")) {
             act.push(stremioCatalog(act, c.base, c.type, c.id, c.name, null, 0))
         })
     }
@@ -525,6 +525,7 @@ fun stremioMeta(act: MainActivity, base: String, type: String, id: String, name:
         }
     }
     s.enableDetail()
+    s.saveHere = SItem(name, "stremio", "$type|$id|$base")
     return s
 }
 

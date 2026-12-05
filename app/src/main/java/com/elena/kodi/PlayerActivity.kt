@@ -604,7 +604,7 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     private fun promptText(title: String, def: String, cb: (String) -> Unit) {
-        if (Prefs.vr) {
+        if (Prefs.inAppKeyboard) {
             overlay.showKeyboard(title, def) { v -> v.trim().takeIf { it.isNotEmpty() }?.let(cb) }
             return
         }

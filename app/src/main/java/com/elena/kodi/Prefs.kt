@@ -95,6 +95,7 @@ object Prefs {
     var seekSmall by IntPref("seekSmall", 10)
     var seekBig by IntPref("seekBig", 60)
     var speed by IntPref("speed", 2)
+    var inAppKeyboard by BoolPref("in_app_kb", true)
     var ffmpeg by IntPref("ffmpeg", 1)
 
     // --- System ---

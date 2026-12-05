@@ -60,7 +60,7 @@ class PyUi {
 
     fun input(title: String, default: String): String {
         return onUi<String> { done ->
-            if (Prefs.vr) {
+            if (Prefs.inAppKeyboard) {
                 a().overlay.showKeyboard(title, default, { done("\u0000cancel") }) { done(it) }
                 return@onUi
             }
@@ -164,7 +164,7 @@ fun installedScreen(act: MainActivity): AsyncList {
             if (kind == "module") continue
             val id = o.getString("id")
             val name = o.getString("name")
-            out.add(Entry(name, "$id · v${o.getString("version")} · $kind", "") {
+            out.add(Entry(name, "$id · v${o.getString("version")} · $kind", "", save = if (kind == "plugin") SItem(name, "pluginfolder", "plugin://$id/") else null) {
                 val opts = ArrayList<String>()
                 if (kind == "plugin") {
                     opts.add("Open")

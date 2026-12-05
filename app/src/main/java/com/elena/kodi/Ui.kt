@@ -535,6 +535,20 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
             actions.addView(fr, LinearLayout.LayoutParams(0, kh, 1f).also { it.setMargins(1, 3, 1, 1) })
         }
         action("Cancel", Col.TEXT) { dismiss() }
+        if (ctx is android.app.Activity) action("Phone kb", Col.DIM) {
+            val cur = sb.toString()
+            cancelCb = null
+            dismiss()
+            val et = android.widget.EditText(ctx)
+            et.setText(cur)
+            et.setSingleLine(true)
+            et.setSelection(cur.length)
+            android.app.AlertDialog.Builder(ctx).setTitle(title).setView(et)
+                .setPositiveButton("OK") { _, _ -> onDone(et.text.toString()) }
+                .setNegativeButton("Cancel") { _, _ -> onCancel?.invoke() }
+                .setOnCancelListener { onCancel?.invoke() }
+                .show()
+        }
         action("OK", Col.ACCENT) {
             cancelCb = null
             dismiss()

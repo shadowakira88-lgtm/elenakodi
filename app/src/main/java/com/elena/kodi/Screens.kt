@@ -756,7 +756,7 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         }
         val sv = e?.save
         if (sv != null) {
-            labels.add(if (sv.kind == "pluginfolder" || sv.kind == "dir") "Add folder to…" else "Add to…")
+            labels.add(if (sv.kind == "pluginfolder" || sv.kind == "dir" || sv.kind == "stremiocat") "Add folder to…" else "Add to…")
             acts.add { act.saveTo(sv) }
         }
         val here = saveHere

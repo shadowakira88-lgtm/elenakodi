@@ -308,7 +308,7 @@ class MainActivity : Activity() {
     }
 
     fun promptUrl() {
-        if (Prefs.vr) {
+        if (Prefs.inAppKeyboard) {
             overlay.showKeyboard("Open URL", "https://") { v -> v.trim().takeIf { it.isNotEmpty() }?.let { playPaths(listOf(it), 0) } }
             return
         }
@@ -365,7 +365,7 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------- addon Kodi
 
     fun promptText(title: String, default: String, cb: (String) -> Unit) {
-        if (Prefs.vr) {
+        if (Prefs.inAppKeyboard) {
             overlay.showKeyboard(title, default) { v -> v.trim().takeIf { it.isNotEmpty() }?.let(cb) }
             return
         }
