@@ -548,6 +548,30 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Ask the add-on for the real video link, then download it in the background. */
+    fun downloadPlugin(url: String, title: String) {
+        var res: org.json.JSONObject? = null
+        runBusy("Getting video link…", { res = org.json.JSONObject(Py.call("run", url)) }) {
+            val r = res ?: return@runBusy
+            val resolved = if (r.isNull("resolved")) null else r.getString("resolved")
+            if (resolved == null) {
+                val err = if (r.isNull("error")) "" else r.getString("error")
+                overlay.showMessage("Cannot download", err.ifEmpty { "The add-on did not return a video link (it may be a folder or need playing first)." }, "OK", true)
+                return@runBusy
+            }
+            var link = resolved
+            var hdr = r.optString("headers", "")
+            if (link.contains("|")) {
+                hdr = link.substringAfter('|')
+                link = link.substringBefore('|')
+            }
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4720)
+            overlay.showMessage("Download started", Downloads.addHttp(this, title.ifEmpty { "video" }, link, hdr))
+        }
+    }
+
     fun startPlayer(url: String, title: String, subs: List<String>, headers: String) {
         val full = if (headers.isNotEmpty() && !url.contains("|")) "$url|$headers" else url
         val i = Intent(this, PlayerActivity::class.java)

@@ -26,7 +26,8 @@ object Downloads {
         val id: String, val kind: String, val name: String, val hash: String, val fileIdx: Int,
         val trackers: List<String>, val dir: String,
         var state: String = "active", var path: String = "", var size: Long = 0, var done: Long = 0,
-        var dmId: Long = -1, var err: String = ""
+        var dmId: Long = -1, var err: String = "",
+        val url: String = "", val hdr: String = "", var hls: Boolean = false
     ) {
         @Volatile var rate = 0
         @Volatile var seeds = 0
@@ -50,7 +51,8 @@ object Downloads {
                     Job(
                         o.getString("id"), o.optString("kind", "torrent"), o.optString("name"), o.optString("hash"),
                         o.optInt("idx", -1), tr, o.optString("dir"), o.optString("state", "active"),
-                        o.optString("path"), o.optLong("size"), o.optLong("done"), o.optLong("dm", -1), o.optString("err")
+                        o.optString("path"), o.optLong("size"), o.optLong("done"), o.optLong("dm", -1), o.optString("err"),
+                        o.optString("url"), o.optString("hdr"), o.optBoolean("hls")
                     )
                 )
             }
@@ -68,6 +70,7 @@ object Downloads {
                 JSONObject().put("id", j.id).put("kind", j.kind).put("name", j.name).put("hash", j.hash).put("idx", j.fileIdx)
                     .put("tr", JSONArray(j.trackers)).put("dir", j.dir).put("state", j.state).put("path", j.path)
                     .put("size", j.size).put("done", j.done).put("dm", j.dmId).put("err", j.err)
+                    .put("url", j.url).put("hdr", j.hdr).put("hls", j.hls)
             )
         }
         Prefs.sp.edit().putString("downloads_v1", a.toString()).apply()
@@ -127,8 +130,25 @@ object Downloads {
         return "Downloading in the background to:\nDownload/ElenaKodi/$safe"
     }
 
+    private fun safeName(n: String) = n.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), "_").trim().take(120).ifEmpty { "video" }
+
+    /** Direct link or HLS (.m3u8) from an add-on, with the add-on's headers (Referer, User-Agent, cookies…). */
+    fun addHttp(ctx: Context, name: String, url: String, headers: String): String {
+        val hls = url.substringBefore('?').lowercase().endsWith(".m3u8") || url.contains("m3u8")
+        val ext = if (hls) "ts" else Regex("\\.(mkv|mp4|avi|mov|m4v|webm|flv|ts)(\\?|$)", RegexOption.IGNORE_CASE)
+            .find(url.substringBefore('?') + "?")?.groupValues?.get(1)?.lowercase() ?: "mp4"
+        val dir = folder(ctx)
+        var f = File(dir, safeName(name) + "." + ext)
+        var k = 2
+        while (f.exists() || list().any { it.path == f.absolutePath }) f = File(dir, safeName(name) + " ($k)." + ext).also { k++ }
+        list().add(Job("h" + System.currentTimeMillis(), "http", name, "", -1, emptyList(), dir.absolutePath, "active", f.absolutePath, url = url, hdr = headers, hls = hls))
+        save()
+        startService(ctx)
+        return "Downloading in the background to:\n${f.absolutePath}\n\nSee progress in Add-ons → Downloads or the notification."
+    }
+
     fun startService(ctx: Context) {
-        if (list().none { it.kind == "torrent" && it.state == "active" }) return
+        if (list().none { (it.kind == "torrent" || it.kind == "http") && it.state == "active" }) return
         val i = Intent(ctx, DownloadService::class.java)
         try {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
@@ -166,9 +186,10 @@ object Downloads {
     }
 
     fun pause(ctx: Context, j: Job) {
-        if (j.kind != "torrent") return
+        if (j.kind == "url") return
         j.state = "paused"
         save()
+        if (j.kind == "http") return
         try {
             Torrents.session().find(Sha1Hash.parseHex(j.hash))?.let { if (it.isValid) it.pause() }
         } catch (e: Throwable) {
@@ -176,10 +197,14 @@ object Downloads {
     }
 
     fun resume(ctx: Context, j: Job) {
-        if (j.kind != "torrent") return
+        if (j.kind == "url") return
         j.state = "active"
         j.err = ""
         save()
+        if (j.kind == "http") {
+            startService(ctx)
+            return
+        }
         try {
             Torrents.session().find(Sha1Hash.parseHex(j.hash))?.let { if (it.isValid) it.resume() }
         } catch (e: Throwable) {
@@ -199,7 +224,7 @@ object Downloads {
                 }
             } catch (e: Throwable) {
             }
-        } else if (j.state == "active" || deleteFile) {
+        } else if (j.kind == "url" && (j.state == "active" || deleteFile)) {
             try {
                 (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(j.dmId)
             } catch (e: Exception) {
@@ -273,8 +298,224 @@ object Downloads {
                 j.err = e.toString()
             }
         }
+        for (j in list().filter { it.kind == "http" && it.state == "active" }) {
+            any = true
+            if (workers.add(j.id)) Thread { runHttp(ctx, j) }.start()
+        }
         if (changed) save()
-        return any || list().any { it.kind == "torrent" && it.state == "active" }
+        return any || list().any { (it.kind == "torrent" || it.kind == "http") && it.state == "active" }
+    }
+
+    private val workers = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    private fun headers(j: Job): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        if (j.hdr.isEmpty()) return out
+        for (kv in j.hdr.split('&')) {
+            val k = kv.substringBefore('=', "").trim()
+            if (k.isEmpty()) continue
+            out[k] = try {
+                java.net.URLDecoder.decode(kv.substringAfter('=', ""), "UTF-8")
+            } catch (e: Exception) {
+                kv.substringAfter('=', "")
+            }
+        }
+        if (out.keys.none { it.equals("User-Agent", true) }) out["User-Agent"] = "Kodi/21.0 (Linux; Android) ElenaKodi"
+        return out
+    }
+
+    private fun req(j: Job, url: String, range: String? = null): okhttp3.Response {
+        val b = okhttp3.Request.Builder().url(url)
+        for ((k, v) in headers(j)) b.header(k, v)
+        if (range != null) b.header("Range", range)
+        val r = Http.client.newCall(b.build()).execute()
+        if (!r.isSuccessful) {
+            r.close()
+            throw Exception("HTTP ${r.code} (the link may have expired — start the download again)")
+        }
+        return r
+    }
+
+    private fun runHttp(ctx: Context, j: Job) {
+        try {
+            if (j.hls) runHls(j) else runDirect(j)
+            if (j.state == "active") {
+                j.state = "done"
+                try {
+                    android.media.MediaScannerConnection.scanFile(ctx, arrayOf(j.path), null, null)
+                } catch (e: Exception) {
+                }
+            }
+        } catch (e: Throwable) {
+            if (j.state == "active") {
+                j.state = "error"
+                j.err = e.message ?: e.toString()
+                ErrLog.append(ctx, "[download] ${j.name}: ${j.err}")
+            }
+        } finally {
+            j.rate = 0
+            workers.remove(j.id)
+            save()
+        }
+    }
+
+    private fun runDirect(j: Job) {
+        val f = File(j.path)
+        f.parentFile?.mkdirs()
+        val have = if (f.exists()) f.length() else 0L
+        req(j, j.url, if (have > 0) "bytes=$have-" else null).use { r ->
+            val append = have > 0 && r.code == 206
+            val len = r.body?.contentLength() ?: -1L
+            j.size = if (len > 0) len + (if (append) have else 0L) else 0L
+            j.done = if (append) have else 0L
+            val ins = r.body!!.byteStream()
+            java.io.FileOutputStream(f, append).use { out ->
+                val buf = ByteArray(256 * 1024)
+                var t0 = System.currentTimeMillis()
+                var acc = 0L
+                var lastSave = t0
+                while (true) {
+                    if (j.state != "active") return
+                    val n = ins.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    j.done += n
+                    acc += n
+                    val now = System.currentTimeMillis()
+                    if (now - t0 >= 1000) {
+                        j.rate = (acc * 1000 / (now - t0)).toInt()
+                        acc = 0
+                        t0 = now
+                    }
+                    if (now - lastSave > 5000) {
+                        save()
+                        lastSave = now
+                    }
+                }
+            }
+            if (j.size <= 0) j.size = j.done
+        }
+    }
+
+    private fun resolveUrl(base: String, u: String): String = java.net.URI(base).resolve(u.trim()).toString()
+
+    private fun attr(line: String, key: String): String? =
+        Regex("$key=(\"[^\"]*\"|[^,]*)").find(line)?.groupValues?.get(1)?.trim('"')
+
+    private fun runHls(j: Job) {
+        var plUrl = j.url
+        var text = req(j, plUrl).use { it.body!!.string() }
+        if (text.contains("#EXT-X-STREAM-INF")) {
+            // master playlist: take the best quality
+            val lines = text.lines()
+            var best = -1L
+            var pick: String? = null
+            for (i in lines.indices) {
+                if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
+                    val bw = attr(lines[i], "BANDWIDTH")?.toLongOrNull() ?: 0L
+                    val nxt = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") } ?: continue
+                    if (bw > best) {
+                        best = bw
+                        pick = nxt
+                    }
+                }
+            }
+            plUrl = resolveUrl(plUrl, pick ?: throw Exception("Empty HLS playlist"))
+            text = req(j, plUrl).use { it.body!!.string() }
+        }
+        class Seg(val url: String, val key: String?, val iv: ByteArray?, val seq: Long)
+        val segs = ArrayList<Seg>()
+        var key: String? = null
+        var iv: ByteArray? = null
+        var seq = 0L
+        var initUrl: String? = null
+        for (l in text.lines()) {
+            val t = l.trim()
+            when {
+                t.startsWith("#EXT-X-MEDIA-SEQUENCE") -> seq = t.substringAfter(':').trim().toLongOrNull() ?: 0L
+                t.startsWith("#EXT-X-KEY") -> {
+                    val m = attr(t, "METHOD")
+                    if (m == "NONE") {
+                        key = null; iv = null
+                    } else if (m == "AES-128") {
+                        key = resolveUrl(plUrl, attr(t, "URI") ?: "")
+                        iv = attr(t, "IV")?.removePrefix("0x")?.removePrefix("0X")?.let { h ->
+                            val p = h.padStart(32, '0')
+                            ByteArray(16) { p.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+                        }
+                    } else throw Exception("This video is DRM-protected ($m) and cannot be downloaded.")
+                }
+                t.startsWith("#EXT-X-MAP") -> initUrl = attr(t, "URI")?.let { resolveUrl(plUrl, it) }
+                t.isNotEmpty() && !t.startsWith("#") -> {
+                    segs.add(Seg(resolveUrl(plUrl, t), key, iv, seq))
+                    seq++
+                }
+            }
+        }
+        if (segs.isEmpty()) throw Exception("No video parts in the HLS playlist")
+        j.size = segs.size.toLong()
+        val f = File(j.path)
+        f.parentFile?.mkdirs()
+        // resume: j.done = number of finished parts (file is truncated to the last finished part)
+        val partsDone = j.done.toInt().coerceIn(0, segs.size)
+        val sizes = File(j.path + ".parts")
+        val doneBytes = try {
+            sizes.readText().trim().toLongOrNull() ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+        val start = if (partsDone > 0 && f.exists() && f.length() >= doneBytes && doneBytes > 0) {
+            java.io.RandomAccessFile(f, "rw").use { it.setLength(doneBytes) }
+            partsDone
+        } else {
+            f.delete()
+            0
+        }
+        j.done = start.toLong()
+        val keys = HashMap<String, ByteArray>()
+        java.io.FileOutputStream(f, start > 0).use { out ->
+            if (start == 0 && initUrl != null) out.write(req(j, initUrl!!).use { it.body!!.bytes() })
+            var t0 = System.currentTimeMillis()
+            var acc = 0L
+            for (i in start until segs.size) {
+                if (j.state != "active") return
+                val sg = segs[i]
+                var data: ByteArray? = null
+                for (attempt in 0..2) {
+                    try {
+                        data = req(j, sg.url).use { it.body!!.bytes() }
+                        break
+                    } catch (e: Exception) {
+                        if (attempt == 2) throw e
+                        Thread.sleep(1500)
+                    }
+                }
+                var bytes = data!!
+                if (sg.key != null) {
+                    val k = keys.getOrPut(sg.key) { req(j, sg.key).use { it.body!!.bytes() } }
+                    val ivb = sg.iv ?: ByteArray(16).also { b -> for (x in 0 until 8) b[15 - x] = (sg.seq shr (8 * x)).toByte() }
+                    val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+                    c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(k, "AES"), javax.crypto.spec.IvParameterSpec(ivb))
+                    bytes = c.doFinal(bytes)
+                }
+                out.write(bytes)
+                out.flush()
+                j.done = (i + 1).toLong()
+                acc += bytes.size
+                val now = System.currentTimeMillis()
+                if (now - t0 >= 1000) {
+                    j.rate = (acc * 1000 / (now - t0)).toInt()
+                    acc = 0
+                    t0 = now
+                }
+                try {
+                    sizes.writeText(f.length().toString())
+                } catch (e: Exception) {
+                }
+                if (i % 10 == 0) save()
+            }
+        }
+        sizes.delete()
     }
 }
 
@@ -325,7 +566,7 @@ class DownloadService : Service() {
                             true
                         }
                         if (!busy) break
-                        val act = Downloads.list().filter { it.kind == "torrent" && it.state == "active" }
+                        val act = Downloads.list().filter { (it.kind == "torrent" || it.kind == "http") && it.state == "active" }
                         val size = act.sumOf { it.size }
                         val done = act.sumOf { it.done }
                         val pct = if (size > 0) (done * 100 / size).toInt() else -1
@@ -378,12 +619,14 @@ fun downloadsScreen(act: MainActivity): ListScreen {
         for (j in Downloads.list().reversed()) {
             val pct = if (j.size > 0) (j.done * 100 / j.size).toInt() else 0
             val sub = when (j.state) {
-                "done" -> "Done · ${Downloads.gb(j.size)} · ${j.path}"
-                "paused" -> "Paused · $pct% · ${Downloads.gb(j.done)} / ${Downloads.gb(j.size)}"
+                "done" -> "Done · ${if (j.hls) Downloads.gb(File(j.path).length()) else Downloads.gb(j.size)} · ${j.path}"
+                "paused" -> if (j.hls) "Paused · $pct% · part ${j.done} / ${j.size}" else "Paused · $pct% · ${Downloads.gb(j.done)} / ${Downloads.gb(j.size)}"
                 "error" -> "Failed · ${j.err}"
                 else -> if (j.kind == "torrent" && !j.prioSet && j.size == 0L) "Finding peers… · seeds ${j.seeds} · peers ${j.peers}"
+                else if (j.hls) "$pct% · part ${j.done} / ${j.size} · ${j.rate / 1000} KB/s"
+                else if (j.kind == "http" && j.size == 0L) "Starting… · ${Downloads.gb(j.done)}"
                 else "$pct% · ${Downloads.gb(j.done)} / ${Downloads.gb(j.size)}" +
-                    (if (j.kind == "torrent") " · ${j.rate / 1000} KB/s · ${j.seeds} seeds" else "")
+                    (if (j.kind == "torrent") " · ${j.rate / 1000} KB/s · ${j.seeds} seeds" else " · ${j.rate / 1000} KB/s")
             }
             val playable = j.path.isNotEmpty() && File(j.path).exists()
             out.add(
@@ -393,8 +636,8 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                     menu = {
                         val l = ArrayList<Pair<String, () -> Unit>>()
                         if (playable) l.add("Play" to { act.playPaths(listOf(j.path), 0) })
-                        if (j.state == "active" && j.kind == "torrent") l.add("Pause" to { Downloads.pause(act, j); self?.reload() })
-                        if (j.state == "paused" || (j.state == "error" && j.kind == "torrent")) l.add("Resume" to { Downloads.resume(act, j); self?.reload() })
+                        if (j.state == "active" && j.kind != "url") l.add("Pause" to { Downloads.pause(act, j); self?.reload() })
+                        if (j.state == "paused" || (j.state == "error" && j.kind != "url")) l.add("Resume" to { Downloads.resume(act, j); self?.reload() })
                         if (j.path.isNotEmpty()) l.add("Add to…" to { act.saveTo(SItem(j.name, "file", j.path, "", j.path)) })
                         l.add("Remove from list (keep file)" to { Downloads.remove(act, j, false); self?.reload() })
                         l.add("Delete file" to {

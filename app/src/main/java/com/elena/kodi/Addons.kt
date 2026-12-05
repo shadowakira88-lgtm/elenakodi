@@ -270,7 +270,13 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
                     label.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), ""),
                     if (folder) "pluginfolder" else "plugin", url, "",
                     if (thumb.isNotEmpty()) "img:$thumb" else ""
-                )
+                ),
+                menu = if (folder) null else ({
+                    listOf(
+                        "Play" to { act.resolveAndPlay(url, label) },
+                        "Download" to { act.downloadPlugin(url, label.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), "")) }
+                    )
+                })
             ) {
                 if (folder) act.push(pluginScreen(act, url, label)) else act.resolveAndPlay(url, label)
             }
