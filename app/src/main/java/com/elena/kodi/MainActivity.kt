@@ -38,9 +38,10 @@ class MainActivity : Activity() {
         Prefs.init(this)
         Py.act = this
         goImmersive(this)
-        if (Prefs.vpnAuto && Prefs.vpnLast.isNotEmpty() && android.net.VpnService.prepare(this) == null) {
+        if (Prefs.vpnAuto && android.net.VpnService.prepare(this) == null) {
             val n = Prefs.vpnLast
-            Thread { Vpn.connect(this, n) }.start()
+            if (Prefs.vpnBest && Vpn.configs(this).isNotEmpty()) Thread { Vpn.connectBest(this) {} }.start()
+            else if (n.isNotEmpty()) Thread { Vpn.connect(this, n) }.start()
         }
         vrc = VrContainer(this)
         vrc.setBackgroundColor(Color.BLACK)
@@ -97,6 +98,26 @@ class MainActivity : Activity() {
             runBusy("Connecting VPN…", { err = Vpn.connect(this, name) }) {
                 val e = err
                 if (e != null) overlay.showMessage("VPN", e, "OK", true)
+                (current() as? ListScreen)?.reload()
+            }
+        }
+        val i = android.net.VpnService.prepare(this)
+        if (i != null) {
+            vpnPending = go
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, 4711)
+        } else {
+            go()
+        }
+    }
+
+    fun vpnConnectBest() {
+        val go = {
+            var err: String? = null
+            runBusy("VPN: best server", { err = Vpn.connectBest(this) { t -> ui.post { statusUpdater?.invoke(t) } } }) {
+                val e = err
+                if (e != null) overlay.showMessage("VPN", e, "OK", true)
+                else overlay.showMessage("VPN", "Connected: ${Vpn.active?.removeSuffix(".conf")} (${Vpn.pings[Vpn.active ?: ""] ?: "?"} ms)")
                 (current() as? ListScreen)?.reload()
             }
         }
