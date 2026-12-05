@@ -1,5 +1,7 @@
 package com.elena.kodi
 
+import android.os.Build
+
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
@@ -291,11 +293,18 @@ private fun streamItems(act: MainActivity, type: String, id: String, display: St
                 Pair(
                     resKey(name + " " + desc) + (if (risk != null) "|risky" else ""),
                     Entry(
-                        title = name,
+                        title = if (size != null) "$name  ·  $size" else name,
                         sub = subLine,
                         right = right,
                         plot = (if (risk != null) "$risk\n" else "") +
-                            desc.replace("\uD83D\uDC64", "Seeders:").replace("\uD83D\uDCBE", "Size:").replace("\u2699\uFE0F", "Source:")
+                            desc.replace("\uD83D\uDC64", "Seeders:").replace("\uD83D\uDCBE", "Size:").replace("\u2699\uFE0F", "Source:"),
+                        menu = {
+                            val l = ArrayList<Pair<String, () -> Unit>>()
+                            l.add("Play" to { playStream(act, s, type, id, display) })
+                            val u = s.optString("url", "")
+                            if (isTorrent || u.startsWith("http")) l.add("Download" to { downloadStream(act, s, display, firstLine) })
+                            l
+                        }
                     ) { playStream(act, s, type, id, display) }
                 )
             )
@@ -399,6 +408,31 @@ class StreamScreen(act: MainActivity, private val type: String, private val id: 
             }
         }.start()
     }
+}
+
+private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fileName: String) {
+    val go = {
+        val msg = if (s.has("infoHash")) {
+            val trackers = ArrayList<String>()
+            s.optJSONArray("sources")?.let { src ->
+                for (i in 0 until src.length()) {
+                    val v = src.optString(i)
+                    if (v.startsWith("tracker:")) trackers.add(v.removePrefix("tracker:"))
+                }
+            }
+            val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
+            Downloads.addTorrent(act, fileName.ifEmpty { display }, s.optString("infoHash"), idx, trackers)
+        } else {
+            Downloads.addUrl(act, display, s.optString("url"))
+        }
+        act.overlay.showMessage("Download started", msg)
+    }
+    if (Build.VERSION.SDK_INT >= 33 &&
+        act.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+    ) {
+        act.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4720)
+    }
+    go()
 }
 
 private fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {

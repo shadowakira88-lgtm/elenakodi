@@ -62,6 +62,20 @@ class MainActivity : Activity() {
         overlay = Overlay(this, frame)
         applyPrefs()
         push(HomeScreen(this))
+        handleOpen(intent)
+        Downloads.startService(this)
+    }
+
+    private fun handleOpen(i: Intent?) {
+        if (i?.getStringExtra("open") == "downloads") {
+            i.removeExtra("open")
+            ui.post { push(downloadsScreen(this)) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleOpen(intent)
     }
 
     fun applyPrefs() {

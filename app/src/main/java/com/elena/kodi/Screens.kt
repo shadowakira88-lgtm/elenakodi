@@ -356,6 +356,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
                 sub("Favourites") { act.push(savedScreen(act, "fav", emptyList())) }
                 sub("My add-ons") { act.push(installedScreen(act)) }
                 sub("History") { act.push(historyScreen(act)) }
+                sub("Downloads") { act.push(downloadsScreen(act)) }
                 sub("Install from repository") { act.push(reposScreen(act)) }
                 sub("Install from zip (URL)") {
                     act.promptText("Repo / add-on zip URL", "https://") { u -> act.installZip(u) }
@@ -775,8 +776,11 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         act.overlay.showChoice(e?.title ?: "Options", labels, -1) { i -> acts[i]() }
     }
 
+    var onShown: (() -> Unit)? = null
+
     override fun onShow() {
         reload()
+        onShown?.invoke()
         if (!focusedOnce) {
             focusedOnce = true
             list.setSelection(0)
@@ -1246,6 +1250,7 @@ fun addonsPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("Stremio", "addons", "Browse and play from Stremio addons (catalogs, search, streams).", { act.push(stremioHome(act)) }),
         navRow("My add-ons", "addons", "Open, configure or remove installed add-ons.", { act.push(installedScreen(act)) }),
+        navRow("Downloads", "addons", "Torrent and video downloads (keep going in the background).", { act.push(downloadsScreen(act)) }),
         navRow("Addon error log", "addons", "Save or share the add-on log so Elena can check errors.", { act.addonLogMenu() }),
         navRow("Install from repository", "addons", "Choose a repository, then an add-on.", { act.push(reposScreen(act)) }),
         navRow("Install from zip file (storage)", "addons", "Pick a Kodi repository or add-on .zip saved on this device.", {

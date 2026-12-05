@@ -48,6 +48,7 @@ object Prefs {
     var vpnAuto by BoolPref("vpnAuto", false)
     var onlyPlayable by BoolPref("onlyPlayable", true)
     var vpnLast by StrPref("vpnLast", "")
+    var downloadDir by StrPref("downloadDir", "")
     var metaOn by BoolPref("metaOn", true)
     var preview by BoolPref("preview", true)
     var previewSegs by IntPref("previewSegs", 6)

@@ -39,8 +39,25 @@ object Torrents {
         }
     }
 
+    fun isStreaming(hash: String): Boolean = cur?.hash.equals(hash, true)
+
+    fun bestFile(fs: org.libtorrent4j.FileStorage): Int {
+        var best = -1
+        var bestSize = -1L
+        for (i in 0 until fs.numFiles()) {
+            val p = fs.filePath(i).lowercase()
+            val vid = videoExt.any { p.endsWith(it) }
+            val sz = fs.fileSize(i) + if (vid) (1L shl 50) else 0L
+            if (sz > bestSize) {
+                bestSize = sz
+                best = i
+            }
+        }
+        return best
+    }
+
     @Synchronized
-    private fun session(): SessionManager {
+    fun session(): SessionManager {
         sm?.let { return it }
         val s = SessionManager()
         s.start()
@@ -53,6 +70,7 @@ object Torrents {
     fun stop() {
         val c = cur ?: return
         cur = null
+        if (Downloads.isDownloading(c.hash) || Downloads.dirFor(c.hash) != null) return
         try {
             sm?.remove(c.h, SessionHandle.DELETE_FILES)
         } catch (e: Exception) {
@@ -73,7 +91,7 @@ object Torrents {
         0L
     }
 
-    private fun magnet(hash: String, name: String, trackers: List<String>): String {
+    fun magnet(hash: String, name: String, trackers: List<String>): String {
         val sb = StringBuilder("magnet:?xt=urn:btih:").append(hash)
         if (name.isNotEmpty()) sb.append("&dn=").append(URLEncoder.encode(name, "UTF-8"))
         val tr = trackers.ifEmpty {
@@ -101,8 +119,8 @@ object Torrents {
     ): String {
         stop()
         val s = session()
-        val dir = dir(ctx)
         val h0 = hash.lowercase()
+        val dir = Downloads.dirFor(h0) ?: dir(ctx)
         s.download(
             magnet(h0, name, trackers), dir,
             TorrentFlags.DEFAULT_DONT_DOWNLOAD.or_(TorrentFlags.SEQUENTIAL_DOWNLOAD)
@@ -151,7 +169,8 @@ object Torrents {
             }
             idx = best
         }
-        for (i in 0 until fs.numFiles()) handle.filePriority(i, if (i == idx) Priority.DEFAULT else Priority.IGNORE)
+        if (Downloads.isDownloading(h0)) handle.filePriority(idx, Priority.DEFAULT)
+        else for (i in 0 until fs.numFiles()) handle.filePriority(i, if (i == idx) Priority.DEFAULT else Priority.IGNORE)
         handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
         handle.resume()
 
@@ -193,6 +212,7 @@ object Torrents {
     }
 
     private fun abort(sha: Sha1Hash) {
+        if (Downloads.dirFor(sha.toHex()) != null) return
         try {
             val hh = sm?.find(sha)
             if (hh != null && hh.isValid) sm?.remove(hh, SessionHandle.DELETE_FILES)
