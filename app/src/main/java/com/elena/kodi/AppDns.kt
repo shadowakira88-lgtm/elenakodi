@@ -46,14 +46,16 @@ object AppDns : Dns {
     private val dohClient: OkHttpClient by lazy {
         // the DoH host itself is looked up with the phone DNS (or its known IPs) to avoid a loop
         OkHttpClient.Builder()
-            .dns { host ->
-                val known = PRESETS.firstOrNull { it.doh.contains("//$host/") }?.ips
-                try {
-                    Dns.SYSTEM.lookup(host)
-                } catch (e: Exception) {
-                    known?.map { InetAddress.getByName(it) } ?: throw e
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val known = PRESETS.firstOrNull { it.doh.contains("//$hostname/") }?.ips
+                    return try {
+                        Dns.SYSTEM.lookup(hostname)
+                    } catch (e: Exception) {
+                        known?.map { InetAddress.getByName(it) } ?: throw e
+                    }
                 }
-            }
+            })
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(4, TimeUnit.SECONDS)
             .callTimeout(6, TimeUnit.SECONDS)
