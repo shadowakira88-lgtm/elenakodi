@@ -58,7 +58,8 @@ class PlayerActivity : Activity(), Player.Listener {
     private class Emb(val group: Tracks.Group, val index: Int, val label: String, val lang: String)
 
     private val ui = Handler(Looper.getMainLooper())
-    private var player: ExoPlayer? = null
+    private var player: Player? = null
+    private var useVlc = false
     private var paths: List<String> = emptyList()
 
     private lateinit var gl: VideoGlView
@@ -137,11 +138,7 @@ class PlayerActivity : Activity(), Player.Listener {
             return
         }
         paths = list
-        if (Prefs.engine == 2 || EngineOnce.take()) {
-            VlcPlayerActivity.start(this, list[index], intent.getStringExtra("title") ?: "", intent.getStringArrayListExtra("subs") ?: arrayListOf())
-            finish()
-            return
-        }
+        useVlc = intent.getBooleanExtra("vlc", false) || Prefs.engine == 2 || EngineOnce.take()
         buildUi()
         initPlayer(index)
         applyAll()
@@ -533,6 +530,22 @@ class PlayerActivity : Activity(), Player.Listener {
     // ------------------------------------------------------------ pemain
 
     private fun initPlayer(startIndex: Int) {
+        if (useVlc) {
+            val vp = try {
+                VlcEngine(this, headerMap(paths[startIndex]))
+            } catch (e: Throwable) {
+                ErrLog.append(this, "[vlc] engine failed: $e")
+                toast("VLC engine failed to start, using the normal engine")
+                useVlc = false
+                null
+            }
+            if (vp != null) {
+                vp.addListener(this)
+                startWith(vp, startIndex)
+                toast("VLC engine")
+                return
+            }
+        }
         val rf = DefaultRenderersFactory(this)
             .setExtensionRendererMode(Prefs.ffmpeg.coerceIn(0, 2))
             .setEnableDecoderFallback(true)
@@ -563,6 +576,10 @@ class PlayerActivity : Activity(), Player.Listener {
             .setPreferredAudioLanguage(if (audioLang.isEmpty()) null else audioLang)
             .setPreferredTextLanguage(if (subLang.isEmpty()) null else subLang)
             .build()
+        startWith(p, startIndex)
+    }
+
+    private fun startWith(p: Player, startIndex: Int) {
         player = p
 
         gl.surfaceListener = { s ->
@@ -576,7 +593,10 @@ class PlayerActivity : Activity(), Player.Listener {
         val first = paths[startIndex]
         val h = History.get(first)
         val extraSubs = intent.getStringArrayListExtra("subs") ?: arrayListOf()
-        if (Prefs.resume && h != null && h.pos > 10_000 && (h.dur <= 0 || h.pos < h.dur - 20_000)) {
+        val forced = intent.getLongExtra("pos", -1L)
+        if (forced > 0) {
+            startPos = forced
+        } else if (Prefs.resume && h != null && h.pos > 10_000 && (h.dur <= 0 || h.pos < h.dur - 20_000)) {
             startPos = h.pos
             toast("Resume from ${fmtTime(h.pos)}")
         }
@@ -732,7 +752,7 @@ class PlayerActivity : Activity(), Player.Listener {
         }
     }
 
-    private fun resumeIfAny(path: String, p: ExoPlayer) {
+    private fun resumeIfAny(path: String, p: Player) {
         if (!Prefs.resume) return
         val e = History.get(path) ?: return
         if (e.pos > 10_000 && (e.dur <= 0 || e.pos < e.dur - 20_000)) {
@@ -849,7 +869,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val hint2 = if (dec) "\n\nYour phone cannot decode this video format (probably HEVC 10-bit / HDR / 4K). Go back and pick a 1080p or 720p stream without HDR/10bit (H.264 / x264 works on every phone)." else ""
         val msg = "${error.errorCodeName}\n${error.message ?: ""}$hint$hint2"
         ErrLog.append(this, "[ui] Video playback error: $msg")
-        if (Prefs.engine == 0 && !net) {
+        if (Prefs.engine == 0 && !net && !useVlc) {
             Toast.makeText(this, "This format needs the VLC engine — switching…", Toast.LENGTH_LONG).show()
             openInVlc()
             return
@@ -867,6 +887,20 @@ class PlayerActivity : Activity(), Player.Listener {
         }
     }
 
+    private fun switchToExo() {
+        val pos = player?.currentPosition ?: 0L
+        saveHistory()
+        val i = Intent(this, PlayerActivity::class.java)
+        i.putStringArrayListExtra("paths", ArrayList(paths))
+        i.putExtra("index", player?.currentMediaItemIndex ?: 0)
+        i.putExtra("title", intent.getStringExtra("title") ?: "")
+        i.putStringArrayListExtra("subs", intent.getStringArrayListExtra("subs") ?: arrayListOf())
+        i.putExtra("pos", pos)
+        if (Prefs.engine == 2) Prefs.engine = 0
+        startActivity(i)
+        finish()
+    }
+
     /** Continue the same video in the VLC engine (same position, same subtitle list). */
     private fun openInVlc() {
         val path = curPath() ?: return
@@ -875,7 +909,18 @@ class PlayerActivity : Activity(), Player.Listener {
         for (s in extSubs) s.path?.let { subs.add(it) }
         subs.addAll(intent.getStringArrayListExtra("subs") ?: arrayListOf())
         saveHistory()
-        VlcPlayerActivity.start(this, path, intent.getStringExtra("title") ?: titleOf(cleanUrl(path)), subs.distinct(), pos)
+        if (useVlc) {
+            toast("Already using the VLC engine")
+            return
+        }
+        val i = Intent(this, PlayerActivity::class.java)
+        i.putStringArrayListExtra("paths", ArrayList(paths))
+        i.putExtra("index", player?.currentMediaItemIndex ?: 0)
+        i.putExtra("title", intent.getStringExtra("title") ?: "")
+        i.putStringArrayListExtra("subs", ArrayList(subs.distinct()))
+        i.putExtra("vlc", true)
+        i.putExtra("pos", pos)
+        startActivity(i)
         finish()
     }
 
@@ -1154,7 +1199,7 @@ class PlayerActivity : Activity(), Player.Listener {
             overlay.showChoice("No audio track found", listOf("Open in VLC engine", "Close"), 0) { if (it == 0) openInVlc() }
             return
         }
-        val labels = audios.map { it.label } + "Missing an audio language? Open in VLC engine"
+        val labels = audios.map { it.label } + (if (useVlc) emptyList() else listOf("Missing an audio language? Open in VLC engine"))
         val sel = audios.indexOfFirst { it.group.isTrackSelected(it.index) }.coerceAtLeast(0)
         overlay.showChoice("Audio (${audios.size} tracks)", labels, sel) { i ->
             if (i >= audios.size) {
@@ -1200,7 +1245,10 @@ class PlayerActivity : Activity(), Player.Listener {
                 numberItem("View zoom (VR off)", 50, 150, 5, "%", { Prefs.viewZoom }, { Prefs.viewZoom = it }),
                 numberItem("VR UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
                 actionItem("Subtitles…") { overlay.dismiss(); showSubMenu() },
-                actionItem("Switch to VLC engine (built-in)") { overlay.dismiss(); openInVlc() },
+                actionItem(if (useVlc) "Engine: VLC (switch to normal)" else "Switch to VLC engine (built-in)") {
+                    overlay.dismiss()
+                    if (useVlc) switchToExo() else openInVlc()
+                },
                 actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },
                 actionItem("Video info…") { overlay.dismiss(); showInfo() }
             )
@@ -1209,10 +1257,12 @@ class PlayerActivity : Activity(), Player.Listener {
 
     private fun showInfo() {
         val p = player ?: return
-        val v = p.videoFormat
-        val a = p.audioFormat
+        val v = (p as? ExoPlayer)?.videoFormat
+        val a = (p as? ExoPlayer)?.audioFormat
         val sb = StringBuilder()
         sb.append("File: ").append(curPath() ?: "").append('\n')
+        if (p is VlcEngine) sb.append(p.info())
+        else sb.append("Engine: ExoPlayer\n")
         if (v != null) {
             sb.append("Video: ${v.width}x${v.height} ${codecName(v.sampleMimeType)}")
             if (v.bitrate > 0) sb.append(" ${v.bitrate / 1000} kbps")

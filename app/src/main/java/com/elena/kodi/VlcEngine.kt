@@ -1,0 +1,297 @@
+package com.elena.kodi
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IVLCVout
+
+/**
+ * The VLC engine dressed as a media3 [Player], so ElenaKodi's own player screen (OSD, gestures, VR,
+ * subtitles, history) works the same with it. VLC decodes what ExoPlayer can't (.mov/ProRes, HEVC 10-bit,
+ * DTS/TrueHD, AVI with several audio tracks…). Video goes into the same surface ExoPlayer would use,
+ * so VR mode renders it for both eyes.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
+    SimpleBasePlayer(Looper.getMainLooper()), IVLCVout.OnNewVideoLayoutListener {
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val lib = LibVLC(
+        ctx.applicationContext,
+        arrayListOf("--network-caching=4000", "--file-caching=2000", "--audio-time-stretch", "--avcodec-skiploopfilter=1")
+    )
+    private val mp = MediaPlayer(lib)
+    private var items: List<MediaItem> = emptyList()
+    private var index = 0
+    private var playWhenReady = false
+    private var state = Player.STATE_IDLE
+    private var error: PlaybackException? = null
+    private var videoSize = VideoSize.UNKNOWN
+    private var speed = 1f
+    private var params: TrackSelectionParameters = TrackSelectionParameters.DEFAULT
+    private var surface: Surface? = null
+    private var pendingSeek = -1L
+    private var tracks = Tracks.EMPTY
+    private var lastLen = 0L
+
+    init {
+        mp.setEventListener { ev ->
+            when (ev.type) {
+                MediaPlayer.Event.Playing -> {
+                    state = Player.STATE_READY
+                    if (pendingSeek > 0) {
+                        mp.setTime(pendingSeek)
+                        pendingSeek = -1
+                    }
+                    refreshTracks()
+                }
+                MediaPlayer.Event.Paused -> if (state == Player.STATE_BUFFERING) state = Player.STATE_READY
+                MediaPlayer.Event.Buffering -> state = if (ev.buffering < 100f) Player.STATE_BUFFERING else Player.STATE_READY
+                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> refreshTracks()
+                MediaPlayer.Event.LengthChanged -> lastLen = mp.length
+                MediaPlayer.Event.EndReached -> {
+                    if (index < items.size - 1) {
+                        index++
+                        load(0L)
+                    } else state = Player.STATE_ENDED
+                }
+                MediaPlayer.Event.EncounteredError -> {
+                    error = PlaybackException("VLC could not open this video", null, PlaybackException.ERROR_CODE_UNSPECIFIED)
+                    state = Player.STATE_IDLE
+                }
+            }
+            invalidateState()
+        }
+    }
+
+    // ------------------------------------------------------------ video output
+
+    private fun attach(s: Surface) {
+        val vout = mp.vlcVout
+        if (vout.areViewsAttached()) vout.detachViews()
+        vout.setVideoSurface(s, null)
+        val w = videoSize.width.takeIf { it > 0 } ?: 1920
+        val h = videoSize.height.takeIf { it > 0 } ?: 1080
+        vout.setWindowSize(w, h)
+        vout.attachViews(this)
+    }
+
+    override fun onNewVideoLayout(vlcVout: IVLCVout?, width: Int, height: Int, visibleWidth: Int, visibleHeight: Int, sarNum: Int, sarDen: Int) {
+        if (visibleWidth <= 0 || visibleHeight <= 0) return
+        val par = if (sarNum > 0 && sarDen > 0) sarNum.toFloat() / sarDen else 1f
+        val nv = VideoSize(visibleWidth, visibleHeight, par)
+        if (nv != videoSize) {
+            videoSize = nv
+            // render 1:1 into the surface; the GL view does the scaling (and the VR split)
+            try {
+                mp.vlcVout.setWindowSize(visibleWidth, visibleHeight)
+            } catch (e: Exception) {
+            }
+            invalidateState()
+        }
+    }
+
+    override fun handleSetVideoOutput(videoOutput: Any): ListenableFuture<*> {
+        if (videoOutput is Surface) {
+            surface = videoOutput
+            attach(videoOutput)
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleClearVideoOutput(videoOutput: Any?): ListenableFuture<*> {
+        if (videoOutput == null || videoOutput === surface) {
+            if (mp.vlcVout.areViewsAttached()) mp.vlcVout.detachViews()
+            surface = null
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    // ------------------------------------------------------------ media
+
+    private fun load(startMs: Long) {
+        val item = items.getOrNull(index) ?: return
+        val uri = item.localConfiguration?.uri ?: return
+        val m = if (uri.scheme == "file") Media(lib, uri.path ?: "") else Media(lib, uri)
+        for ((k, v) in headers) {
+            when (k.lowercase()) {
+                "user-agent" -> m.addOption(":http-user-agent=$v")
+                "referer" -> m.addOption(":http-referrer=$v")
+            }
+        }
+        m.setHWDecoderEnabled(true, false)
+        mp.setMedia(m)
+        m.release()
+        error = null
+        lastLen = 0
+        videoSize = VideoSize.UNKNOWN
+        tracks = Tracks.EMPTY
+        pendingSeek = startMs
+        state = Player.STATE_BUFFERING
+        if (speed != 1f) mp.setRate(speed)
+        if (playWhenReady) mp.play()
+        invalidateState()
+    }
+
+    override fun handleSetMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {
+        items = mediaItems.toList()
+        index = if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, maxOf(0, items.size - 1))
+        pendingSeek = if (startPositionMs == C.TIME_UNSET) 0 else startPositionMs
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handlePrepare(): ListenableFuture<*> {
+        load(pendingSeek.coerceAtLeast(0))
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        this.playWhenReady = playWhenReady
+        if (playWhenReady) {
+            if (state == Player.STATE_ENDED) {
+                mp.setTime(0)
+                state = Player.STATE_READY
+            }
+            mp.play()
+        } else mp.pause()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        val pos = if (positionMs == C.TIME_UNSET) 0L else positionMs
+        if (mediaItemIndex != C.INDEX_UNSET && mediaItemIndex != index && mediaItemIndex in items.indices) {
+            index = mediaItemIndex
+            load(pos)
+        } else if (state == Player.STATE_BUFFERING && mp.time <= 0) {
+            pendingSeek = pos
+        } else {
+            mp.setTime(pos)
+            if (state == Player.STATE_ENDED) state = Player.STATE_READY
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetPlaybackParameters(playbackParameters: PlaybackParameters): ListenableFuture<*> {
+        speed = playbackParameters.speed
+        mp.setRate(speed)
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleStop(): ListenableFuture<*> {
+        mp.stop()
+        state = Player.STATE_IDLE
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleRelease(): ListenableFuture<*> {
+        ui.removeCallbacksAndMessages(null)
+        try {
+            mp.setEventListener(null)
+            mp.stop()
+            if (mp.vlcVout.areViewsAttached()) mp.vlcVout.detachViews()
+            mp.release()
+            lib.release()
+        } catch (e: Throwable) {
+        }
+        return Futures.immediateVoidFuture()
+    }
+
+    // ------------------------------------------------------------ tracks (audio languages / embedded subtitles)
+
+    private fun refreshTracks() {
+        val groups = ArrayList<Tracks.Group>()
+        val curA = mp.audioTrack
+        for (t in mp.audioTracks ?: emptyArray()) {
+            if (t.id == -1) continue
+            val name = t.name ?: "Track ${t.id}"
+            val f = Format.Builder().setId("a${t.id}").setLabel(name).setLanguage(langOf(name))
+                .setSampleMimeType(MimeTypes.AUDIO_UNKNOWN).build()
+            groups.add(Tracks.Group(TrackGroup("a${t.id}", f), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(t.id == curA)))
+        }
+        val curS = mp.spuTrack
+        for (t in mp.spuTracks ?: emptyArray()) {
+            if (t.id == -1) continue
+            val name = t.name ?: "Track ${t.id}"
+            val f = Format.Builder().setId("s${t.id}").setLabel(name).setLanguage(langOf(name))
+                .setSampleMimeType(MimeTypes.TEXT_UNKNOWN).build()
+            groups.add(Tracks.Group(TrackGroup("s${t.id}", f), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(t.id == curS)))
+        }
+        tracks = Tracks(groups)
+    }
+
+    private fun langOf(name: String): String? {
+        val m = Regex("\\[([A-Za-z]{2,3})\\]").find(name) ?: return null
+        return m.groupValues[1].lowercase()
+    }
+
+    override fun handleSetTrackSelectionParameters(trackSelectionParameters: TrackSelectionParameters): ListenableFuture<*> {
+        params = trackSelectionParameters
+        if (trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) mp.setSpuTrack(-1)
+        for ((group, _) in trackSelectionParameters.overrides) {
+            val id = group.id
+            val n = id.drop(1).toIntOrNull() ?: continue
+            if (id.startsWith("a")) mp.setAudioTrack(n) else if (id.startsWith("s")) mp.setSpuTrack(n)
+        }
+        ui.postDelayed({
+            refreshTracks()
+            invalidateState()
+        }, 300)
+        return Futures.immediateVoidFuture()
+    }
+
+    // ------------------------------------------------------------ state
+
+    override fun getState(): State {
+        val playlist = items.mapIndexed { i, it ->
+            val b = MediaItemData.Builder("item$i").setMediaItem(it)
+            if (i == index && lastLen > 0) b.setDurationUs(lastLen * 1000)
+            if (i == index) b.setTracks(tracks)
+            b.build()
+        }
+        val cmds = Player.Commands.Builder().addAllCommands().build()
+        val b = State.Builder()
+            .setAvailableCommands(cmds)
+            .setPlayWhenReady(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackState(if (items.isEmpty()) Player.STATE_IDLE else state)
+            .setPlaylist(playlist)
+            .setPlaybackParameters(PlaybackParameters(speed))
+            .setTrackSelectionParameters(params)
+            .setVideoSize(videoSize)
+            .setIsLoading(state == Player.STATE_BUFFERING)
+            .setPlayerError(error)
+        if (items.isNotEmpty()) {
+            b.setCurrentMediaItemIndex(index)
+            b.setContentPositionMs { if (pendingSeek > 0 && mp.time <= 0) pendingSeek else mp.time.coerceAtLeast(0) }
+        }
+        return b.build()
+    }
+
+    /** Text for the "Video info" screen. */
+    fun info(): String {
+        val sb = StringBuilder("Engine: VLC\n")
+        if (videoSize.width > 0) sb.append("Video: ${videoSize.width}x${videoSize.height}\n")
+        sb.append("Audio tracks: ${(mp.audioTracks ?: emptyArray()).count { it.id != -1 }}\n")
+        sb.append("Subtitle tracks: ${(mp.spuTracks ?: emptyArray()).count { it.id != -1 }}\n")
+        return sb.toString()
+    }
+}
