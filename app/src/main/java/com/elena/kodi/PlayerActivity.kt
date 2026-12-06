@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -121,6 +122,11 @@ class PlayerActivity : Activity(), Player.Listener {
             return
         }
         paths = list
+        if (Prefs.engine == 2) {
+            VlcPlayerActivity.start(this, list[index], intent.getStringExtra("title") ?: "", intent.getStringArrayListExtra("subs") ?: arrayListOf())
+            finish()
+            return
+        }
         buildUi()
         initPlayer(index)
         applyAll()
@@ -828,16 +834,34 @@ class PlayerActivity : Activity(), Player.Listener {
         val hint2 = if (dec) "\n\nYour phone cannot decode this video format (probably HEVC 10-bit / HDR / 4K). Go back and pick a 1080p or 720p stream without HDR/10bit (H.264 / x264 works on every phone)." else ""
         val msg = "${error.errorCodeName}\n${error.message ?: ""}$hint$hint2"
         ErrLog.append(this, "[ui] Video playback error: $msg")
+        if (Prefs.engine == 0 && !net) {
+            Toast.makeText(this, "This format needs the VLC engine — switching…", Toast.LENGTH_LONG).show()
+            openInVlc()
+            return
+        }
         overlay.showChoice(
             "Video playback error: " + error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '),
-            listOf("Open with another app (VLC, MX…)", "Send log to Elena", "Show details", "Close"), 0
+            listOf("Play with built-in VLC engine", "Open with another app (VLC, MX…)", "Send log to Elena", "Show details", "Close"), 0
         ) { i ->
             when (i) {
-                0 -> openExternal(this, curPath() ?: url, intent.getStringExtra("title") ?: "")
-                1 -> ErrLog.share(this)
-                2 -> overlay.showMessage("Video playback error", msg)
+                0 -> openInVlc()
+                1 -> openExternal(this, curPath() ?: url, intent.getStringExtra("title") ?: "")
+                2 -> ErrLog.share(this)
+                3 -> overlay.showMessage("Video playback error", msg)
             }
         }
+    }
+
+    /** Continue the same video in the VLC engine (same position, same subtitle list). */
+    private fun openInVlc() {
+        val path = curPath() ?: return
+        val pos = player?.currentPosition ?: 0L
+        val subs = ArrayList<String>()
+        for (s in extSubs) s.path?.let { subs.add(it) }
+        subs.addAll(intent.getStringArrayListExtra("subs") ?: arrayListOf())
+        saveHistory()
+        VlcPlayerActivity.start(this, path, intent.getStringExtra("title") ?: titleOf(cleanUrl(path)), subs.distinct(), pos)
+        finish()
     }
 
     // ------------------------------------------------------------ sarikata
@@ -1112,12 +1136,16 @@ class PlayerActivity : Activity(), Player.Listener {
 
     private fun showAudioMenu() {
         if (audios.isEmpty()) {
-            toast("No audio tracks")
+            overlay.showChoice("No audio track found", listOf("Open in VLC engine", "Close"), 0) { if (it == 0) openInVlc() }
             return
         }
-        val labels = audios.map { it.label }
+        val labels = audios.map { it.label } + "Missing an audio language? Open in VLC engine"
         val sel = audios.indexOfFirst { it.group.isTrackSelected(it.index) }.coerceAtLeast(0)
-        overlay.showChoice("Audio", labels, sel) { i ->
+        overlay.showChoice("Audio (${audios.size} tracks)", labels, sel) { i ->
+            if (i >= audios.size) {
+                openInVlc()
+                return@showChoice
+            }
             val e = audios[i]
             val p = player
             if (p != null) {

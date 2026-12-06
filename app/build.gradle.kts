@@ -14,6 +14,13 @@ chaquopy {
 }
 
 android {
+    packaging {
+        jniLibs {
+            pickFirsts += listOf("**/libc++_shared.so")
+            useLegacyPackaging = true
+        }
+    }
+
     namespace = "com.elena.kodi"
     compileSdk = 35
 
@@ -72,6 +79,7 @@ dependencies {
     implementation("androidx.media3:media3-common:1.9.0")
     implementation("androidx.media3:media3-datasource-okhttp:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.videolan.android:libvlc-all:3.6.5")
     // FFmpeg audio decoder (AC3 / E-AC3 / DTS / TrueHD ...)
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
 }

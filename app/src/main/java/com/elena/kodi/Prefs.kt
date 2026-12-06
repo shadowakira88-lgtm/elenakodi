@@ -51,6 +51,7 @@ object Prefs {
     var vpnLast by StrPref("vpnLast", "")
     var downloadDir by StrPref("downloadDir", "")
     var dnsOn by BoolPref("dnsOn", false)
+    var engine by IntPref("engine", 0) // 0 auto (ExoPlayer, VLC when it fails), 1 ExoPlayer only, 2 VLC always
     var dnsPreset by StrPref("dnsPreset", "opendns")
     var dnsCustom by StrPref("dnsCustom", "")
     var dnsDoh by BoolPref("dnsDoh", true)
