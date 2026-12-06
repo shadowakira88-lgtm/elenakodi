@@ -349,10 +349,16 @@ class StreamScreen(act: MainActivity, private val type: String, private val id: 
     private fun usable(): List<Pair<String, Entry>> =
         if (showAll || !Prefs.onlyPlayable) items else items.filter { !isRisky(it) }
 
+    private fun matches(k: String, it: Pair<String, Entry>): Boolean = when {
+        k == "All" -> true
+        k.startsWith("lang:") -> k.removePrefix("lang:") in streamLangs(it.second)
+        else -> it.first.substringBefore('|') == k
+    }
+
     private fun visible(): List<Entry> {
         if (loading) return listOf(Entry("Loading…", "Searching streams, please wait") {})
         val k = keys.getOrElse(sel) { "All" }
-        val f = usable().filter { k == "All" || it.first.substringBefore('|') == k }
+        val f = usable().filter { matches(k, it) }
         val sorted = f.sortedBy { if (isRisky(it)) 1 else 0 }.map { it.second }.toMutableList()
         val hidden = items.count { isRisky(it) }
         if (sorted.isEmpty()) sorted.add(Entry("Nothing here", "Pick another resolution on the left") {})
@@ -375,10 +381,15 @@ class StreamScreen(act: MainActivity, private val type: String, private val id: 
         val pool = usable()
         val present = order.filter { r -> pool.any { it.first.substringBefore('|') == r } }
         if (sel >= present.size + 1) sel = 0
-        keys = listOf("All") + present
+        // audio languages found in the stream names (flags / "Multi audio" / "Hindi"…)
+        val langCount = LinkedHashMap<String, Int>()
+        for (it in pool) for (l in streamLangs(it.second)) langCount[l] = (langCount[l] ?: 0) + 1
+        val langs = langCount.keys.sortedWith(compareBy({ if (it == "Multi / Dual audio") 0 else 1 }, { -(langCount[it] ?: 0) }))
+        keys = listOf("All") + present + langs.map { "lang:$it" }
+        if (sel >= keys.size) sel = 0
         val labels = keys.map { k ->
-            val n = if (k == "All") pool.size else pool.count { it.first.substringBefore('|') == k }
-            "$k  ($n)"
+            val n = pool.count { matches(k, it) }
+            if (k.startsWith("lang:")) "\uD83D\uDD0A ${k.removePrefix("lang:")}  ($n)" else "$k  ($n)"
         }
         setFilters(labels, sel) { i ->
             sel = i
@@ -409,6 +420,45 @@ class StreamScreen(act: MainActivity, private val type: String, private val id: 
             }
         }.start()
     }
+}
+
+private val FLAG_LANG = mapOf(
+    "GB" to "English", "US" to "English", "IT" to "Italian", "ES" to "Spanish", "MX" to "Spanish (Latino)",
+    "FR" to "French", "DE" to "German", "PT" to "Portuguese", "BR" to "Portuguese (Brazil)", "RU" to "Russian",
+    "IN" to "Hindi", "JP" to "Japanese", "KR" to "Korean", "CN" to "Chinese", "TW" to "Chinese", "TR" to "Turkish",
+    "PL" to "Polish", "NL" to "Dutch", "ID" to "Indonesian", "MY" to "Malay", "TH" to "Thai", "VN" to "Vietnamese",
+    "UA" to "Ukrainian", "CZ" to "Czech", "HU" to "Hungarian", "GR" to "Greek", "SE" to "Swedish", "DK" to "Danish",
+    "NO" to "Norwegian", "FI" to "Finnish", "RO" to "Romanian", "IL" to "Hebrew", "SA" to "Arabic", "AE" to "Arabic", "IR" to "Persian"
+)
+
+private val WORD_LANG = listOf(
+    Regex("(?i)\\b(multi[ .-]?audio|dual[ .-]?audio|multi)\\b") to "Multi / Dual audio",
+    Regex("(?i)\\bhindi\\b") to "Hindi", Regex("(?i)\\btamil\\b") to "Tamil", Regex("(?i)\\btelugu\\b") to "Telugu",
+    Regex("(?i)\\b(ita|italian)\\b") to "Italian", Regex("(?i)\\b(latino|castellano|spanish|esp)\\b") to "Spanish",
+    Regex("(?i)\\b(french|vff|vf|truefrench)\\b") to "French", Regex("(?i)\\b(german|deutsch)\\b") to "German",
+    Regex("(?i)\\b(rus|russian)\\b") to "Russian", Regex("(?i)\\b(korean|kor)\\b") to "Korean",
+    Regex("(?i)\\b(japanese|jpn)\\b") to "Japanese", Regex("(?i)\\b(dublado|portuguese)\\b") to "Portuguese",
+    Regex("(?i)\\b(malay|melayu)\\b") to "Malay", Regex("(?i)\\b(indonesian|indo)\\b") to "Indonesian"
+)
+
+/** Audio languages a stream advertises (Torrentio uses country flags; others use words). */
+fun streamLangs(e: Entry): Set<String> {
+    val txt = e.title + " " + (e.sub ?: "") + " " + (e.plot ?: "")
+    val out = LinkedHashSet<String>()
+    val cps = txt.codePoints().toArray()
+    var i = 0
+    while (i < cps.size - 1) {
+        val a = cps[i]
+        val b = cps[i + 1]
+        if (a in 0x1F1E6..0x1F1FF && b in 0x1F1E6..0x1F1FF) {
+            val cc = "" + ('A' + (a - 0x1F1E6)) + ('A' + (b - 0x1F1E6))
+            FLAG_LANG[cc]?.let { out.add(it) }
+            i += 2
+        } else i++
+    }
+    for ((r, l) in WORD_LANG) if (r.containsMatchIn(txt)) out.add(l)
+    if (out.count { it != "Multi / Dual audio" } >= 2) out.add("Multi / Dual audio")
+    return out
 }
 
 private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fileName: String) {
