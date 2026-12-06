@@ -420,7 +420,8 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String): 
                                 menu = {
                                     listOf(
                                         "Play" to { playPeerFile(act, p, e.path, items) },
-                                        "Open with another app (VLC, MX…)" to {
+                                        "Play with VLC (built-in)" to { EngineOnce.set(); playPeerFile(act, p, e.path, items) },
+                                        "Open with another installed app" to {
                                             var u = ""
                                             act.runBusy("Preparing…", { u = Peers.streamUrl(act, p, e.path) }) { openExternal(act, u, e.name) }
                                         },

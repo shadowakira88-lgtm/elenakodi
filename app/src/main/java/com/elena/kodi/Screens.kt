@@ -819,6 +819,7 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
             menu = {
                 val l = ArrayList<Pair<String, () -> Unit>>()
                 l.add(Pair("Play") { act.playPaths(paths, i) })
+                l.add(Pair("Play with VLC (built-in)") { EngineOnce.set(); act.playPaths(paths, i) })
                 l.add(Pair("Information") {
                     val cur = History.get(v.path)
                     act.overlay.showMessage(
@@ -828,7 +829,7 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
                     )
                 })
                 l.add(Pair("Add to…") { act.saveTo(SItem(name, "file", v.path, "", v.path)) })
-                l.add(Pair("Open with another app (VLC, MX…)") { openExternal(act, v.path, name) })
+                l.add(Pair("Open with another installed app") { openExternal(act, v.path, name) })
                 if (ref != null) {
                     l.add(Pair("Refresh details & fan art") {
                         Meta.forget(act, ref)

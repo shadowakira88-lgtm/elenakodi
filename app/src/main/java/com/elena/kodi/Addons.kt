@@ -274,6 +274,7 @@ fun pluginEntries(act: MainActivity, res: JSONObject): List<Entry> {
                 menu = if (folder) null else ({
                     listOf(
                         "Play" to { act.resolveAndPlay(url, label) },
+                        "Play with VLC (built-in)" to { EngineOnce.set(); act.resolveAndPlay(url, label) },
                         "Download" to { act.downloadPlugin(url, label.replace(Regex("\\[/?[A-Za-z]+[^\\]]*\\]"), "")) }
                     )
                 })

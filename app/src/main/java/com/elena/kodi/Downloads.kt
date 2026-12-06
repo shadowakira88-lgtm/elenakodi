@@ -636,6 +636,7 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                     menu = {
                         val l = ArrayList<Pair<String, () -> Unit>>()
                         if (playable) l.add("Play" to { act.playPaths(listOf(j.path), 0) })
+                        if (playable) l.add("Play with VLC (built-in)" to { EngineOnce.set(); act.playPaths(listOf(j.path), 0) })
                         if (j.state == "active" && j.kind != "url") l.add("Pause" to { Downloads.pause(act, j); self?.reload() })
                         if (j.state == "paused" || (j.state == "error" && j.kind != "url")) l.add("Resume" to { Downloads.resume(act, j); self?.reload() })
                         if (j.path.isNotEmpty()) l.add("Add to…" to { act.saveTo(SItem(j.name, "file", j.path, "", j.path)) })

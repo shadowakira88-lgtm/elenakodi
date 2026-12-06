@@ -39,6 +39,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** "Play with VLC" from a menu: the next playback opens in the built-in VLC engine. */
+object EngineOnce {
+    @Volatile private var at = 0L
+    fun set() {
+        at = System.currentTimeMillis()
+    }
+
+    /** True once, if "Play with VLC" was chosen in the last 3 minutes (torrents can take a while to start). */
+    fun take(): Boolean {
+        val v = at > 0 && System.currentTimeMillis() - at < 180_000
+        at = 0L
+        return v
+    }
+}
+
 class PlayerActivity : Activity(), Player.Listener {
     private class Emb(val group: Tracks.Group, val index: Int, val label: String, val lang: String)
 
@@ -122,7 +137,7 @@ class PlayerActivity : Activity(), Player.Listener {
             return
         }
         paths = list
-        if (Prefs.engine == 2) {
+        if (Prefs.engine == 2 || EngineOnce.take()) {
             VlcPlayerActivity.start(this, list[index], intent.getStringExtra("title") ?: "", intent.getStringArrayListExtra("subs") ?: arrayListOf())
             finish()
             return
@@ -841,7 +856,7 @@ class PlayerActivity : Activity(), Player.Listener {
         }
         overlay.showChoice(
             "Video playback error: " + error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '),
-            listOf("Play with built-in VLC engine", "Open with another app (VLC, MX…)", "Send log to Elena", "Show details", "Close"), 0
+            listOf("Play with built-in VLC engine", "Open with another installed app", "Send log to Elena", "Show details", "Close"), 0
         ) { i ->
             when (i) {
                 0 -> openInVlc()
@@ -1185,6 +1200,7 @@ class PlayerActivity : Activity(), Player.Listener {
                 numberItem("View zoom (VR off)", 50, 150, 5, "%", { Prefs.viewZoom }, { Prefs.viewZoom = it }),
                 numberItem("VR UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
                 actionItem("Subtitles…") { overlay.dismiss(); showSubMenu() },
+                actionItem("Switch to VLC engine (built-in)") { overlay.dismiss(); openInVlc() },
                 actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },
                 actionItem("Video info…") { overlay.dismiss(); showInfo() }
             )

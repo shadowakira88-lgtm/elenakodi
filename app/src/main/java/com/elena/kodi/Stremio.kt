@@ -302,6 +302,7 @@ private fun streamItems(act: MainActivity, type: String, id: String, display: St
                         menu = {
                             val l = ArrayList<Pair<String, () -> Unit>>()
                             l.add("Play" to { playStream(act, s, type, id, display) })
+                            l.add("Play with VLC (built-in)" to { EngineOnce.set(); playStream(act, s, type, id, display) })
                             val u = s.optString("url", "")
                             if (isTorrent || u.startsWith("http")) l.add("Download" to { downloadStream(act, s, display, firstLine) })
                             l
