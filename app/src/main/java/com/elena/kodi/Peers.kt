@@ -157,11 +157,15 @@ object Peers {
         return c
     }
 
-    /** Finds an address that answers (all tried at once). */
-    fun base(p: Peer, force: Boolean = false): String {
-        if (!force) good[p.id]?.let { return it }
-        if (p.addrs.isEmpty()) throw Exception("${p.name} has no known address. Open Elena Explorer on both phones.")
-        val tasks = p.addrs.map { a ->
+    private fun isLan(hp: String): Boolean {
+        val h = hostPort(hp).first
+        return h.startsWith("192.168.") || h.startsWith("10.") || h.startsWith("169.254.") ||
+            Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.").containsMatchIn(h) || h.endsWith(".local")
+    }
+
+    private fun race(p: Peer, addrs: List<String>, secs: Long): String? {
+        if (addrs.isEmpty()) return null
+        val tasks = addrs.map { a ->
             java.util.concurrent.Callable {
                 val c = open(p, a, "info", emptyList(), 3000)
                 try {
@@ -174,14 +178,50 @@ object Peers {
                 }
             }
         }
-        val a = try {
-            pool.invokeAny(tasks, 12, TimeUnit.SECONDS)
+        return try {
+            pool.invokeAny(tasks, secs, TimeUnit.SECONDS)
         } catch (e: Exception) {
-            val m = (e.cause ?: e).message ?: "no answer"
-            throw Exception("Cannot reach ${p.name} ($m).\nOn ${p.name}: open Elena Explorer and turn sharing ON. Both phones should be on the same Wi-Fi, or port forwarding must be set up.")
+            lastRaceError = (e.cause ?: e).message ?: "no answer"
+            null
         }
+    }
+
+    @Volatile private var lastRaceError = ""
+
+    /**
+     * Finds an address that answers. Same-Wi-Fi (LAN) addresses are tried first: going out through the
+     * router's public address and back in is much slower and makes the video stutter.
+     */
+    fun base(p: Peer, force: Boolean = false): String {
+        if (!force) good[p.id]?.let { return it }
+        if (p.addrs.isEmpty()) throw Exception("${p.name} has no known address. Open Elena Explorer on both phones.")
+        val lan = p.addrs.filter { isLan(it) }
+        val a = race(p, lan, 5) ?: race(p, p.addrs.filter { !isLan(it) }, 10)
+            ?: throw Exception("Cannot reach ${p.name} ($lastRaceError).\nOn ${p.name}: open Elena Explorer and turn sharing ON. Both devices should be on the same Wi-Fi, or port forwarding must be set up.")
         good[p.id] = a
         return a
+    }
+
+    fun usingLan(p: Peer): Boolean? = good[p.id]?.let { isLan(it) }
+
+    /** Reads up to 40 MB (max 15 s) of a file and returns Mbit/s. */
+    fun speedTest(p: Peer, path: String): Double {
+        val c = open(p, base(p), "get", listOf("path" to path), 6000, "bytes=0-41943039")
+        try {
+            val ins = c.inputStream
+            val buf = ByteArray(256 * 1024)
+            val t0 = System.nanoTime()
+            var total = 0L
+            while (System.nanoTime() - t0 < 15_000_000_000L) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                total += n
+            }
+            val secs = (System.nanoTime() - t0) / 1e9
+            return total * 8 / 1e6 / secs.coerceAtLeast(0.001)
+        } finally {
+            c.disconnect()
+        }
     }
 
     private fun getJson(p: Peer, ep: String, params: List<Pair<String, String>>): JSONObject {
@@ -376,7 +416,41 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String): 
                                 title = e.name.substringBeforeLast('.'),
                                 sub = e.name,
                                 right = Downloads.gb(e.size),
-                                save = SItem(e.name.substringBeforeLast('.'), "peerfile", "${p.id}|${e.path}")
+                                save = SItem(e.name.substringBeforeLast('.'), "peerfile", "${p.id}|${e.path}"),
+                                menu = {
+                                    listOf(
+                                        "Play" to { playPeerFile(act, p, e.path, items) },
+                                        "Open with another app (VLC, MX…)" to {
+                                            var u = ""
+                                            act.runBusy("Preparing…", { u = Peers.streamUrl(act, p, e.path) }) { openExternal(act, u, e.name) }
+                                        },
+                                        "Test connection speed" to {
+                                            var mbps = 0.0
+                                            var err: String? = null
+                                            act.runBusy("Testing speed (15 s)…", {
+                                                try {
+                                                    mbps = Peers.speedTest(p, e.path)
+                                                } catch (x: Exception) {
+                                                    err = x.message
+                                                }
+                                            }) {
+                                                val lan = Peers.usingLan(p)
+                                                val route = when (lan) {
+                                                    true -> "Route: same Wi-Fi (LAN)"
+                                                    false -> "Route: through the internet / router public IP (slow!)"
+                                                    else -> ""
+                                                }
+                                                act.overlay.showMessage(
+                                                    "Connection speed",
+                                                    err ?: (String.format("%.1f Mbit/s", mbps) + "\n$route\n\n" +
+                                                        "Smooth playback needs about:\n• 720p: 5 Mbit/s\n• 1080p: 10–20 Mbit/s\n• 4K / remux: 40–80 Mbit/s\n\n" +
+                                                        "If it is too low: put the device with the videos on 5 GHz Wi-Fi or a LAN cable, " +
+                                                        "keep it close to the router, and play a smaller file.")
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
                             ) { playPeerFile(act, p, e.path, items) }
                         )
                     }
@@ -453,5 +527,22 @@ fun openPeerSaved(act: MainActivity, i: SItem) {
         if (pp == null) act.overlay.showMessage("Device not found", "This device is no longer paired.")
         else if (i.kind == "peerdir") act.push(peerFolderScreen(act, pp, path, i.title))
         else playPeerFile(act, pp, path, null)
+    }
+}
+
+/** Hand a video to another installed player (VLC, MX Player, Just Player…). */
+fun openExternal(act: android.app.Activity, pathOrUrl: String, title: String) {
+    try {
+        val clean = pathOrUrl.substringBefore('|')
+        val uri = if (clean.startsWith("/")) {
+            androidx.core.content.FileProvider.getUriForFile(act, act.packageName + ".fileprovider", File(clean))
+        } else Uri.parse(clean)
+        val i = android.content.Intent(android.content.Intent.ACTION_VIEW)
+        i.setDataAndType(uri, "video/*")
+        i.putExtra("title", title)
+        i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        act.startActivity(android.content.Intent.createChooser(i, "Open video with"))
+    } catch (e: Exception) {
+        android.widget.Toast.makeText(act, "No other video player installed (try VLC from Play Store)", android.widget.Toast.LENGTH_LONG).show()
     }
 }

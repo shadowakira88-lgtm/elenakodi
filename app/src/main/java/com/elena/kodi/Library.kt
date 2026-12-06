@@ -83,6 +83,14 @@ object Library {
         val base = v.nameWithoutExtension
         val out = ArrayList<SubSource>()
         val dirs = listOf(dir, File(dir, "Subs"), File(dir, "Subtitles"), File(dir, "Sub"), File(dir, "subs"))
+        val others = ArrayList<SubSource>()
+        for (d in dirs) {
+            val all = d.listFiles() ?: continue
+            for (f in all) {
+                if (!f.isFile || f.extension.lowercase() !in SUB_EXT || f.name.startsWith(base, ignoreCase = true)) continue
+                others.add(SubSource("${f.name}", f.nameWithoutExtension.lowercase(), f.absolutePath, null))
+            }
+        }
         for (d in dirs) {
             val files = d.listFiles() ?: continue
             for (f in files.sortedBy { it.name.lowercase() }) {
@@ -93,6 +101,8 @@ object Library {
                 out.add(SubSource("$lab (${f.extension.lowercase()})", lab.lowercase(), f.absolutePath, null))
             }
         }
+        // Subtitles with a different name in the same folder (e.g. downloaded from a website) are listed too.
+        if (others.size <= 30) out.addAll(others.sortedBy { it.label.lowercase() })
         return out
     }
 }

@@ -828,6 +828,7 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
                     )
                 })
                 l.add(Pair("Add to…") { act.saveTo(SItem(name, "file", v.path, "", v.path)) })
+                l.add(Pair("Open with another app (VLC, MX…)") { openExternal(act, v.path, name) })
                 if (ref != null) {
                     l.add(Pair("Refresh details & fan art") {
                         Meta.forget(act, ref)

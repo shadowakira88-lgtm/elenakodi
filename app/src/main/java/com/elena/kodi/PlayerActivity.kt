@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -104,6 +105,16 @@ class PlayerActivity : Activity(), Player.Listener {
         Prefs.init(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         goImmersive(this)
+        try {
+            // keep Wi-Fi at full speed while playing (power-save mode causes stutter on network streams)
+            val wm = applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager
+            @Suppress("DEPRECATION")
+            wifiLock = wm.createWifiLock(
+                if (Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "elenakodi:play"
+            ).also { it.setReferenceCounted(false); it.acquire() }
+        } catch (e: Exception) {
+        }
         val (list, index) = resolvePaths()
         if (list.isEmpty()) {
             finish()
@@ -686,7 +697,7 @@ class PlayerActivity : Activity(), Player.Listener {
         delayMs = 0L
         subLabel = "Off"
         lastSubKey = -1
-        extSubs = if (Prefs.subExt) Library.findSubs(cleanUrl(path)) else emptyList()
+        extSubs = (if (Prefs.subExt) Library.findSubs(cleanUrl(path)) else emptyList()) + savedOnlineSubs(path)
         if (::subTv.isInitialized) setSubText(null)
         if (::titleTv.isInitialized) {
             titleTv.text = intent.getStringExtra("title")?.takeIf { it.isNotEmpty() } ?: titleOf(cleanUrl(path))
@@ -815,7 +826,18 @@ class PlayerActivity : Activity(), Player.Listener {
             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
         val hint2 = if (dec) "\n\nYour phone cannot decode this video format (probably HEVC 10-bit / HDR / 4K). Go back and pick a 1080p or 720p stream without HDR/10bit (H.264 / x264 works on every phone)." else ""
-        overlay.showMessage("Video playback error", "${error.errorCodeName}\n${error.message ?: ""}$hint$hint2")
+        val msg = "${error.errorCodeName}\n${error.message ?: ""}$hint$hint2"
+        ErrLog.append(this, "[ui] Video playback error: $msg")
+        overlay.showChoice(
+            "Video playback error: " + error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' '),
+            listOf("Open with another app (VLC, MX…)", "Send log to Elena", "Show details", "Close"), 0
+        ) { i ->
+            when (i) {
+                0 -> openExternal(this, curPath() ?: url, intent.getStringExtra("title") ?: "")
+                1 -> ErrLog.share(this)
+                2 -> overlay.showMessage("Video playback error", msg)
+            }
+        }
     }
 
     // ------------------------------------------------------------ sarikata
@@ -897,7 +919,8 @@ class PlayerActivity : Activity(), Player.Listener {
             ui.post {
                 if (subMode == 1 && extIndex == i) {
                     cues = c
-                    if (c.isEmpty()) toast("Subtitle empty / unreadable")
+                    if (c.isEmpty()) toast("This subtitle file could not be read (empty or wrong format)")
+                    else toast("Subtitle: ${s.label} (${c.size} lines)")
                 }
             }
         }.start()
@@ -976,9 +999,44 @@ class PlayerActivity : Activity(), Player.Listener {
         setSubText(sb)
     }
 
+    /** Subtitles downloaded earlier for a stream (kept in the app folder, by title). */
+    private fun savedOnlineSubs(path: String): List<SubSource> {
+        val cp = cleanUrl(path)
+        if (cp.startsWith("/")) return emptyList()
+        val base = (intent.getStringExtra("title") ?: "subtitle").replace(Regex("[^A-Za-z0-9._ -]"), "_")
+        val d = File(getExternalFilesDir(null) ?: filesDir, "subs")
+        return (d.listFiles() ?: emptyArray()).filter { it.isFile && it.name.startsWith("$base.", true) }
+            .map { SubSource(it.name.removePrefix("$base.").substringBeforeLast('.') + " (saved)", it.name.removePrefix("$base.").lowercase(), it.absolutePath, null) }
+    }
+
+    private var lastSubOn: Int = -1
+
+    /** One button: subtitles ON (last used / best match) or OFF. */
+    private fun toggleSubs() {
+        if (subMode != 0) {
+            lastSubOn = if (subMode == 1) extIndex else -1
+            setSubOff()
+            toast("Subtitles OFF")
+            return
+        }
+        when {
+            lastSubOn in extSubs.indices -> selectExternal(lastSubOn)
+            extSubs.isNotEmpty() -> selectExternal(0)
+            embSubs.isNotEmpty() -> selectEmbedded(embSubs[0])
+            else -> {
+                toast("No subtitle for this video — search online")
+                searchSubsOnline()
+                return
+            }
+        }
+        toast("Subtitles ON: $subLabel")
+    }
+
     private fun showSubMenu() {
         val labels = ArrayList<String>()
         val acts = ArrayList<() -> Unit>()
+        labels.add(if (subMode == 0) "Turn subtitles ON" else "Turn subtitles OFF")
+        acts.add { toggleSubs() }
         labels.add("Off")
         acts.add { setSubOff() }
         extSubs.forEachIndexed { i, s ->
@@ -995,9 +1053,9 @@ class PlayerActivity : Activity(), Player.Listener {
         acts.add { pickSubFile() }
         labels.add("Subtitle settings…")
         acts.add { showSubSettings() }
-        var sel = 0
-        if (subMode == 1) sel = 1 + extIndex
-        else if (subMode == 2) sel = 1 + extSubs.size + embSubs.indexOfFirst { it === curEmb }
+        var sel = 1
+        if (subMode == 1) sel = 2 + extIndex
+        else if (subMode == 2) sel = 2 + extSubs.size + embSubs.indexOfFirst { it === curEmb }
         overlay.showChoice("Subtitles", labels, sel.coerceAtLeast(0)) { i -> acts[i]() }
     }
 
@@ -1253,7 +1311,13 @@ class PlayerActivity : Activity(), Player.Listener {
         if (hasFocus) goImmersive(this)
     }
 
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
     override fun onDestroy() {
+        try {
+            wifiLock?.release()
+        } catch (e: Exception) {
+        }
         ui.removeCallbacksAndMessages(null)
         player?.release()
         player = null
