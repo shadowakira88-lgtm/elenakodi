@@ -64,10 +64,19 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
                         pendingSeek = -1
                     }
                     refreshTracks()
+                    sizeFromTrack()
+                    pollSize(0)
                 }
                 MediaPlayer.Event.Paused -> if (state == Player.STATE_BUFFERING) state = Player.STATE_READY
                 MediaPlayer.Event.Buffering -> state = if (ev.buffering < 100f) Player.STATE_BUFFERING else Player.STATE_READY
-                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> refreshTracks()
+                MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> {
+                    refreshTracks()
+                    sizeFromTrack()
+                }
+                MediaPlayer.Event.Vout -> {
+                    sizeFromTrack()
+                    ErrLog.append(appCtx, "[vlc] video outputs: ${ev.voutCount}, size ${videoSize.width}x${videoSize.height}")
+                }
                 MediaPlayer.Event.LengthChanged -> lastLen = mp.length
                 MediaPlayer.Event.EndReached -> {
                     if (index < items.size - 1) {
@@ -82,6 +91,37 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
             }
             invalidateState()
         }
+    }
+
+    private val appCtx = ctx.applicationContext
+
+    /** The picture size is needed by the GL/VR view to draw anything; take it from the video track. */
+    private fun sizeFromTrack() {
+        try {
+            val t = mp.currentVideoTrack ?: return
+            if (t.width <= 0 || t.height <= 0) return
+            val par = if (t.sarNum > 0 && t.sarDen > 0) t.sarNum.toFloat() / t.sarDen else 1f
+            val rot = t.orientation == org.videolan.libvlc.interfaces.IMedia.VideoTrack.Orientation.RightTop ||
+                t.orientation == org.videolan.libvlc.interfaces.IMedia.VideoTrack.Orientation.LeftBottom
+            val nv = if (rot) VideoSize(t.height, t.width, par) else VideoSize(t.width, t.height, par)
+            if (nv != videoSize) {
+                videoSize = nv
+                try {
+                    mp.vlcVout.setWindowSize(t.width, t.height)
+                } catch (e: Exception) {
+                }
+                invalidateState()
+            }
+        } catch (e: Throwable) {
+        }
+    }
+
+    private fun pollSize(n: Int) {
+        if (videoSize.width > 0 || n > 20) return
+        ui.postDelayed({
+            sizeFromTrack()
+            pollSize(n + 1)
+        }, 500)
     }
 
     // ------------------------------------------------------------ video output

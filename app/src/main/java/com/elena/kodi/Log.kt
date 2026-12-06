@@ -30,11 +30,20 @@ object ErrLog {
         "(could not read log)"
     }
 
+    /** Recent Android log lines of this app only (player / VLC messages). */
+    private fun logcat(): String = try {
+        val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", "600", "--pid", android.os.Process.myPid().toString()))
+        p.inputStream.bufferedReader().readText().takeLast(80_000)
+    } catch (e: Exception) {
+        "(no system log: ${e.message})"
+    }
+
     /** Saves a copy in Downloads and opens the Android share sheet with the log text. */
     fun share(act: Activity) {
         Thread {
             val ver = try { act.packageManager.getPackageInfo(act.packageName, 0).versionName } catch (e: Exception) { "?" }
-            val full = "ElenaKodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n" + tail(act)
+            val full = "ElenaKodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n" + tail(act) +
+                "\n\n===== system log (this app) =====\n" + logcat()
             try {
                 val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 d.mkdirs()

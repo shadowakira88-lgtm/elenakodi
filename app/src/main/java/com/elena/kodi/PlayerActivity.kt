@@ -1250,7 +1250,8 @@ class PlayerActivity : Activity(), Player.Listener {
                     if (useVlc) switchToExo() else openInVlc()
                 },
                 actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },
-                actionItem("Video info…") { overlay.dismiss(); showInfo() }
+                actionItem("Video info…") { overlay.dismiss(); showInfo() },
+                actionItem("Send log to Elena") { overlay.dismiss(); ErrLog.share(this) }
             )
         ) { applyAll() }
     }
