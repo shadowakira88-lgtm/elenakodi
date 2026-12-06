@@ -94,6 +94,26 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
         val h = videoSize.height.takeIf { it > 0 } ?: 1080
         vout.setWindowSize(w, h)
         vout.attachViews(this)
+        if (waitingForSurface) {
+            waitingForSurface = false
+            if (playWhenReady) mp.play()
+        } else if (mp.hasMedia() && (mp.isPlaying || mp.time > 0)) {
+            // video output changed while playing (e.g. VR on/off): make VLC re-open its video output
+            ui.postDelayed({ restartVideo() }, 150)
+        }
+    }
+
+    private var waitingForSurface = false
+
+    private fun restartVideo() {
+        try {
+            val vt = mp.videoTrack
+            val list = mp.videoTracks ?: return
+            val id = if (vt >= 0) vt else list.firstOrNull { it.id != -1 }?.id ?: return
+            mp.setVideoTrack(-1)
+            mp.setVideoTrack(id)
+        } catch (e: Throwable) {
+        }
     }
 
     override fun onNewVideoLayout(vlcVout: IVLCVout?, width: Int, height: Int, visibleWidth: Int, visibleHeight: Int, sarNum: Int, sarDen: Int) {
@@ -149,7 +169,10 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
         pendingSeek = startMs
         state = Player.STATE_BUFFERING
         if (speed != 1f) mp.setRate(speed)
-        if (playWhenReady) mp.play()
+        // start only once the video surface exists, otherwise VLC plays sound with no picture
+        if (playWhenReady) {
+            if (surface != null && mp.vlcVout.areViewsAttached()) mp.play() else waitingForSurface = true
+        }
         invalidateState()
     }
 
@@ -167,7 +190,9 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         this.playWhenReady = playWhenReady
-        if (playWhenReady) {
+        if (playWhenReady && surface == null) {
+            waitingForSurface = true
+        } else if (playWhenReady) {
             if (state == Player.STATE_ENDED) {
                 mp.setTime(0)
                 state = Player.STATE_READY
