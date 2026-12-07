@@ -38,7 +38,12 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
     private val ui = Handler(Looper.getMainLooper())
     private val lib = LibVLC(
         ctx.applicationContext,
-        arrayListOf("--network-caching=4000", "--file-caching=2000", "--audio-time-stretch", "--avcodec-skiploopfilter=1")
+        arrayListOf(
+            "--network-caching=4000", "--file-caching=2000", "--audio-time-stretch", "--avcodec-skiploopfilter=1",
+            // frames decoded in software are written as RGBA: the YUV (YV12) default shows up as a flat
+            // colour on some MediaTek GPUs when it goes through our GL/VR surface
+            "--android-display-chroma=RV32", "-vv"
+        )
     )
     private val mp = MediaPlayer(lib)
     private var items: List<MediaItem> = emptyList()

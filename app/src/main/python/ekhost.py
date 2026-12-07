@@ -771,6 +771,26 @@ def _purge(adir):
     for name in list(sys.modules.keys()):
         if name in hits or any(name.startswith(h + ".") for h in hits):
             sys.modules.pop(name, None)
+    _drop_orphans()
+    importlib.invalidate_caches()
+
+
+def _drop_orphans():
+    """Remove sub-modules whose parent package is gone (an add-on's background thread can re-import
+    'resources.lib.x' after a purge); importing them later fails with KeyError: 'resources'."""
+    changed = True
+    while changed:
+        changed = False
+        for name in list(sys.modules.keys()):
+            if "." in name and name.rsplit(".", 1)[0] not in sys.modules:
+                sys.modules.pop(name, None)
+                changed = True
+
+
+def _reset_pkg(top):
+    for name in list(sys.modules.keys()):
+        if name == top or name.startswith(top + "."):
+            sys.modules.pop(name, None)
     importlib.invalidate_caches()
 
 
@@ -798,7 +818,20 @@ def run(url):
             # build every item URL from sys.argv[0] (must stay plugin://addon.id/).
             with open(script, "rb") as fh:
                 code = compile(fh.read(), script, "exec")
-            exec(code, {"__name__": "__main__", "__file__": script, "__builtins__": __builtins__})
+            _purge(adir)
+            try:
+                exec(code, {"__name__": "__main__", "__file__": script, "__builtins__": __builtins__})
+            except KeyError as ke:
+                # stale half-imported package (e.g. 'resources') left by an add-on thread: reset and retry once
+                if st.items or st.resolved is not None:
+                    raise
+                top = str(ke.args[0]) if ke.args else ""
+                if not top or top not in ("resources", "lib") and "." in top:
+                    raise
+                write_log("[ekhost] import state reset for %r, retrying" % top)
+                _reset_pkg(top)
+                _drop_orphans()
+                exec(code, {"__name__": "__main__", "__file__": script, "__builtins__": __builtins__})
         except SystemExit:
             pass
         except BaseException:
