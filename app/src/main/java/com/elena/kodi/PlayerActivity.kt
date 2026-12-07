@@ -1397,6 +1397,16 @@ class PlayerActivity : Activity(), Player.Listener {
     override fun onPause() {
         saveHistory()
         player?.pause()
+        val v = player as? VlcEngine
+        if (v != null) {
+            if (isFinishing) {
+                // free VLC while its video texture still exists
+                ui.removeCallbacksAndMessages(null)
+                player?.removeListener(this)
+                v.release()
+                player = null
+            } else v.detachVideo()
+        }
         if (::gl.isInitialized) gl.onPause()
         super.onPause()
     }

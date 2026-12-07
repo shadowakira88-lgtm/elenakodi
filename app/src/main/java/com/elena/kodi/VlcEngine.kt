@@ -62,6 +62,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
 
     init {
         mp.setEventListener { ev ->
+            if (released) return@setEventListener
             when (ev.type) {
                 MediaPlayer.Event.Playing -> {
                     state = Player.STATE_READY
@@ -101,6 +102,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
 
     /** The picture size is needed by the GL/VR view to draw anything; take it from the video track. */
     private fun sizeFromTrack() {
+        if (released) return
         try {
             val t = mp.currentVideoTrack ?: return
             if (t.width <= 0 || t.height <= 0) return
@@ -132,7 +134,20 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
 
     // ------------------------------------------------------------ video output
 
+    @Volatile private var released = false
+
+    /** Take VLC off the GL texture before the GL view is paused/destroyed (else native crash). */
+    fun detachVideo() {
+        if (released) return
+        try {
+            if (mp.vlcVout.areViewsAttached()) mp.vlcVout.detachViews()
+        } catch (e: Throwable) {
+        }
+        surface = null
+    }
+
     private fun attach(s: Surface) {
+        if (released) return
         val vout = mp.vlcVout
         if (vout.areViewsAttached()) vout.detachViews()
         val w = videoSize.width.takeIf { it > 0 } ?: 1920
@@ -157,6 +172,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
     private var waitingForSurface = false
 
     private fun restartVideo() {
+        if (released) return
         try {
             val vt = mp.videoTrack
             val list = mp.videoTracks ?: return
@@ -281,15 +297,26 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
     }
 
     override fun handleRelease(): ListenableFuture<*> {
+        if (released) return Futures.immediateVoidFuture()
+        released = true
         ui.removeCallbacksAndMessages(null)
         try {
             mp.setEventListener(null)
-            mp.stop()
-            if (mp.vlcVout.areViewsAttached()) mp.vlcVout.detachViews()
-            mp.release()
-            lib.release()
         } catch (e: Throwable) {
         }
+        try {
+            if (mp.vlcVout.areViewsAttached()) mp.vlcVout.detachViews()
+        } catch (e: Throwable) {
+        }
+        // stopping/freeing VLC can take a moment; do it off the UI thread so closing the player is instant
+        Thread {
+            try {
+                mp.stop()
+                mp.release()
+                lib.release()
+            } catch (e: Throwable) {
+            }
+        }.start()
         return Futures.immediateVoidFuture()
     }
 
@@ -330,8 +357,10 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
             if (id.startsWith("a")) mp.setAudioTrack(n) else if (id.startsWith("s")) mp.setSpuTrack(n)
         }
         ui.postDelayed({
-            refreshTracks()
-            invalidateState()
+            if (!released) {
+                refreshTracks()
+                invalidateState()
+            }
         }, 300)
         return Futures.immediateVoidFuture()
     }
@@ -358,7 +387,9 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
             .setPlayerError(error)
         if (items.isNotEmpty()) {
             b.setCurrentMediaItemIndex(index)
-            b.setContentPositionMs { if (pendingSeek > 0 && mp.time <= 0) pendingSeek else mp.time.coerceAtLeast(0) }
+            b.setContentPositionMs {
+                if (released) 0L else if (pendingSeek > 0 && mp.time <= 0) pendingSeek else mp.time.coerceAtLeast(0)
+            }
         }
         return b.build()
     }
