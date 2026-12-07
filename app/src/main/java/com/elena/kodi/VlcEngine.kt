@@ -32,17 +32,18 @@ import org.videolan.libvlc.interfaces.IVLCVout
  * so VR mode renders it for both eyes.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
+class VlcEngine(ctx: Context, private val headers: Map<String, String>, private val gl: VideoGlView? = null) :
     SimpleBasePlayer(Looper.getMainLooper()), IVLCVout.OnNewVideoLayoutListener {
 
     private val ui = Handler(Looper.getMainLooper())
+    private val appCtx = ctx.applicationContext
     private val lib = LibVLC(
         ctx.applicationContext,
         arrayListOf(
             "--network-caching=4000", "--file-caching=2000", "--audio-time-stretch", "--avcodec-skiploopfilter=1",
             // frames decoded in software are written as RGBA: the YUV (YV12) default shows up as a flat
             // colour on some MediaTek GPUs when it goes through our GL/VR surface
-            "--android-display-chroma=RV32", "-vv"
+            "--android-display-chroma=RV32"
         )
     )
     private val mp = MediaPlayer(lib)
@@ -98,8 +99,6 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
         }
     }
 
-    private val appCtx = ctx.applicationContext
-
     /** The picture size is needed by the GL/VR view to draw anything; take it from the video track. */
     private fun sizeFromTrack() {
         try {
@@ -112,9 +111,11 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
             if (nv != videoSize) {
                 videoSize = nv
                 try {
+                    gl?.setBufferSize(t.width, t.height)
                     mp.vlcVout.setWindowSize(t.width, t.height)
                 } catch (e: Exception) {
                 }
+                ErrLog.append(appCtx, "[vlc] video ${t.width}x${t.height} codec=${t.codec} sar=${t.sarNum}/${t.sarDen}")
                 invalidateState()
             }
         } catch (e: Throwable) {
@@ -134,11 +135,16 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
     private fun attach(s: Surface) {
         val vout = mp.vlcVout
         if (vout.areViewsAttached()) vout.detachViews()
-        vout.setVideoSurface(s, null)
         val w = videoSize.width.takeIf { it > 0 } ?: 1920
         val h = videoSize.height.takeIf { it > 0 } ?: 1080
+        // Give VLC the SurfaceTexture itself (not a Surface made from it) and a real buffer size:
+        // a SurfaceTexture starts with a 1x1 buffer, which shows the whole video as one flat colour.
+        val st = gl?.surfaceTexture
+        gl?.setBufferSize(w, h)
+        if (st != null) vout.setVideoSurface(st) else vout.setVideoSurface(s, null)
         vout.setWindowSize(w, h)
         vout.attachViews(this)
+        ErrLog.append(appCtx, "[vlc] video surface attached (${if (st != null) "texture" else "surface"}) ${w}x$h")
         if (waitingForSurface) {
             waitingForSurface = false
             if (playWhenReady) mp.play()
@@ -169,6 +175,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>) :
             videoSize = nv
             // render 1:1 into the surface; the GL view does the scaling (and the VR split)
             try {
+                gl?.setBufferSize(visibleWidth, visibleHeight)
                 mp.vlcVout.setWindowSize(visibleWidth, visibleHeight)
             } catch (e: Exception) {
             }

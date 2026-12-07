@@ -22,6 +22,17 @@ import javax.microedition.khronos.opengles.GL10
 class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
     var surfaceListener: ((Surface) -> Unit)? = null
 
+    /** The texture the video is drawn into (VLC needs it directly and needs its buffer size set). */
+    @Volatile var surfaceTexture: SurfaceTexture? = null
+        private set
+
+    fun setBufferSize(w: Int, h: Int) {
+        try {
+            if (w > 0 && h > 0) surfaceTexture?.setDefaultBufferSize(w, h)
+        } catch (e: Exception) {
+        }
+    }
+
     @Volatile private var vrOn = false
     @Volatile private var input = 0
     @Volatile private var ratio = 0f
@@ -135,6 +146,7 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
             val s = SurfaceTexture(texId)
             s.setOnFrameAvailableListener(this)
             st = s
+            surfaceTexture = s
             android.opengl.Matrix.setIdentityM(mtx, 0)
             val surface = Surface(s)
             main.post { surfaceListener?.invoke(surface) }

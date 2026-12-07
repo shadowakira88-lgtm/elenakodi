@@ -532,7 +532,7 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun initPlayer(startIndex: Int) {
         if (useVlc) {
             val vp = try {
-                VlcEngine(this, headerMap(paths[startIndex]))
+                VlcEngine(this, headerMap(paths[startIndex]), gl)
             } catch (e: Throwable) {
                 ErrLog.append(this, "[vlc] engine failed: $e")
                 toast("VLC engine failed to start, using the normal engine")
