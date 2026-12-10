@@ -821,7 +821,29 @@ class PlayerActivity : Activity(), Player.Listener {
         setSubText(if (sb.isEmpty()) null else sb)
     }
 
+    private var autoVlcDone = false
+
+    /**
+     * Auto engine: as soon as ExoPlayer reports that this phone cannot decode the video (or any of the
+     * audio tracks), continue in VLC right away instead of waiting for an error.
+     */
+    private fun checkNeedsVlc(tracks: Tracks): Boolean {
+        if (useVlc || autoVlcDone || Prefs.engine != 0 || tracks.groups.isEmpty()) return false
+        val vid = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        val aud = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val videoBad = vid.isNotEmpty() && vid.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }
+        val audioBad = aud.isNotEmpty() && aud.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }
+        if (!videoBad && !audioBad) return false
+        autoVlcDone = true
+        val what = if (videoBad) "video" else "audio"
+        ErrLog.append(this, "[ui] ExoPlayer cannot decode the $what of ${curPath()} — switching to VLC")
+        toast("This phone can't decode the $what here — switching to VLC")
+        ui.post { openInVlc() }
+        return true
+    }
+
     override fun onTracksChanged(tracks: Tracks) {
+        if (checkNeedsVlc(tracks)) return
         val s = ArrayList<Emb>()
         val a = ArrayList<Emb>()
         for (g in tracks.groups) {

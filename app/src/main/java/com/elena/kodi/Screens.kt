@@ -293,7 +293,10 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         t.maxWidth = act.dp(380)
         t.minWidth = act.dp(190)
         t.gravity = Gravity.CENTER
-        t.ellipsize = TextUtils.TruncateAt.END
+        t.setSingleLine(true)
+        t.ellipsize = TextUtils.TruncateAt.MARQUEE
+        t.marqueeRepeatLimit = -1
+        t.isSelected = true
         r.addView(t)
         r.onFocus = { has -> t.setTextColor(if (has || active) Col.ACCENT else Col.DIM) }
         r.onActivate = run
@@ -306,12 +309,15 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             sub(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) }
         }
         sub("Paired devices") { act.push(pairedDevicesScreen(act)) }
-        sub(if (kind == "movies") "Saved movies" else "Saved TV shows") { act.push(savedScreen(act, kind, emptyList())) }
-        sub("+ Add folder…") {
+        // shown only once something has been saved there ("Add to…" creates it)
+        if ((Saved.folder(kind, emptyList())?.let { Saved.count(it) + it.folders.size } ?: 0) > 0) {
+            sub(if (kind == "movies") "Saved movies" else "Saved TV shows") { act.push(savedScreen(act, kind, emptyList())) }
+        }
+        sub("Browse…") {
             if (!act.hasAccess()) {
                 act.requestAccess()
             } else {
-                val t = if (kind == "movies") "Add movies folder" else "Add TV shows folder"
+                val t = if (kind == "movies") "Browse for movies" else "Browse for TV shows"
                 act.push(FolderPickerScreen(act, t) { path -> MediaDirs.add(kind, path) })
             }
         }
@@ -445,8 +451,12 @@ class EntryCell(c: Context) : LinearLayout(c) {
         addView(iv, ivLp)
         val col = LinearLayout(c)
         col.orientation = VERTICAL
-        t1.maxLines = 2
-        t1.ellipsize = TextUtils.TruncateAt.END
+        // long names scroll so they can be read in full
+        t1.setSingleLine(true)
+        t1.ellipsize = TextUtils.TruncateAt.MARQUEE
+        t1.marqueeRepeatLimit = -1
+        t1.isSelected = true
+        t1.setHorizontallyScrolling(true)
         t2.maxLines = 1
         t2.ellipsize = TextUtils.TruncateAt.END
         pb.max = 1000
@@ -461,6 +471,7 @@ class EntryCell(c: Context) : LinearLayout(c) {
     override fun setSelected(selected: Boolean) {
         super.setSelected(selected)
         t1.setTextColor(if (selected) Col.ACCENT else Col.TEXT)
+        t1.isSelected = true
     }
 
     fun bind(e: Entry) {
@@ -940,6 +951,9 @@ class FileBrowserScreen(act: MainActivity, private val pickExt: String = ".zip",
             })
         }
         if (zipPick != null) return out
+        for (t in kids.filter { it.isFile && it.name.lowercase().endsWith(".torrent") }.sortedBy { it.name.lowercase() }) {
+            out.add(Entry(t.name, "Torrent · open to play or download the videos") { TorrentFile.openFile(act, t) })
+        }
         val vids = kids.filter { it.isFile && Library.isVideo(it) }.sortedBy { it.name.lowercase() }
         val paths = vids.map { it.absolutePath }
         vids.forEachIndexed { i, f ->
@@ -1159,7 +1173,7 @@ fun folderManagerScreen(act: MainActivity, kind: String, title: String): ListScr
                 }
             })
         }
-        out.add(Entry("+ Add folder…", "") {
+        out.add(Entry("Browse…", "Pick a folder; its videos get posters and fan art like Kodi") {
             if (!act.hasAccess()) act.requestAccess()
             else act.push(FolderPickerScreen(act, "Add folder") { p -> MediaDirs.add(kind, p) })
         })

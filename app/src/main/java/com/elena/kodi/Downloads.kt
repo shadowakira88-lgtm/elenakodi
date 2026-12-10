@@ -23,7 +23,7 @@ import java.io.File
 /** Background downloads: torrents (own foreground service, keeps going when the app is closed) and links (Android DownloadManager). */
 object Downloads {
     class Job(
-        val id: String, val kind: String, val name: String, val hash: String, val fileIdx: Int,
+        val id: String, val kind: String, var name: String, val hash: String, var fileIdx: Int,
         val trackers: List<String>, val dir: String,
         var state: String = "active", var path: String = "", var size: Long = 0, var done: Long = 0,
         var dmId: Long = -1, var err: String = "",
@@ -33,6 +33,7 @@ object Downloads {
         @Volatile var seeds = 0
         @Volatile var peers = 0
         @Volatile var prioSet = false
+        @Volatile var startedAt = 0L
     }
 
     private var jobs: MutableList<Job>? = null
@@ -98,7 +99,7 @@ object Downloads {
     fun isDownloading(hash: String): Boolean =
         list().any { it.kind == "torrent" && it.hash.equals(hash, true) && (it.state == "active" || it.state == "paused") }
 
-    fun addTorrent(ctx: Context, name: String, hash: String, fileIdx: Int, trackers: List<String>): String {
+    fun addTorrent(ctx: Context, name: String, hash: String, fileIdx: Int, trackers: List<String>, magnet: String = ""): String {
         val h = hash.lowercase()
         val ex = list().firstOrNull { it.kind == "torrent" && it.hash == h && it.fileIdx == fileIdx }
         if (ex != null && ex.state != "error") {
@@ -109,7 +110,7 @@ object Downloads {
         }
         ex?.let { list().remove(it) }
         val dir = folder(ctx)
-        list().add(Job("t" + System.currentTimeMillis(), "torrent", name, h, fileIdx, trackers, dir.absolutePath))
+        list().add(Job("t" + System.nanoTime(), "torrent", name, h, fileIdx, trackers, dir.absolutePath, url = magnet))
         save()
         startService(ctx)
         return "Downloading in the background to:\n${dir.absolutePath}\n\nSee progress in Add-ons → Downloads or the notification."
@@ -188,12 +189,10 @@ object Downloads {
     fun pause(ctx: Context, j: Job) {
         if (j.kind == "url") return
         j.state = "paused"
+        j.rate = 0
         save()
-        if (j.kind == "http") return
-        try {
-            Torrents.session().find(Sha1Hash.parseHex(j.hash))?.let { if (it.isValid) it.pause() }
-        } catch (e: Throwable) {
-        }
+        // torrents: the loop drops this file's priority (and pauses the torrent when nothing else needs it)
+        if (j.kind == "torrent") applyTorrent(ctx, j.hash)
     }
 
     fun resume(ctx: Context, j: Job) {
@@ -201,15 +200,89 @@ object Downloads {
         j.state = "active"
         j.err = ""
         save()
-        if (j.kind == "http") {
-            startService(ctx)
-            return
-        }
+        j.prioSet = false
+        j.startedAt = 0L
+        startService(ctx)
+    }
+
+    /** Start again from zero (after a failure or a broken file). */
+    fun restart(ctx: Context, j: Job) {
+        if (j.kind == "url") return
         try {
-            Torrents.session().find(Sha1Hash.parseHex(j.hash))?.let { if (it.isValid) it.resume() }
-        } catch (e: Throwable) {
+            if (j.path.isNotEmpty()) {
+                File(j.path).delete()
+                File(j.path + ".parts").delete()
+            }
+        } catch (e: Exception) {
+        }
+        j.done = 0
+        j.err = ""
+        j.state = "active"
+        j.prioSet = false
+        j.startedAt = 0L
+        save()
+        if (j.kind == "torrent") {
+            try {
+                Torrents.session().find(Sha1Hash.parseHex(j.hash))?.let { if (it.isValid) it.forceRecheck() }
+            } catch (e: Throwable) {
+            }
         }
         startService(ctx)
+    }
+
+    /** Rename a finished file (keeps the extension). Returns an error or null. */
+    fun rename(j: Job, newName: String): String? {
+        val f = File(j.path)
+        if (!f.exists()) return "File not found"
+        val base = newName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        if (base.isEmpty()) return "Empty name"
+        val ext = f.extension
+        val nf = File(f.parentFile, if (ext.isNotEmpty() && !base.endsWith(".$ext", true)) "$base.$ext" else base)
+        if (nf.exists()) return "A file with that name already exists"
+        if (!f.renameTo(nf)) return "Rename failed"
+        j.path = nf.absolutePath
+        j.name = nf.nameWithoutExtension
+        save()
+        return null
+    }
+
+    /** Move a finished file to another folder (also across SD card / internal storage). */
+    fun move(j: Job, dir: String): String? {
+        val f = File(j.path)
+        if (!f.exists()) return "File not found"
+        val nf = File(dir, f.name)
+        if (nf.exists()) return "That folder already has a file with this name"
+        if (!f.renameTo(nf)) {
+            try {
+                f.inputStream().use { i -> nf.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
+                if (nf.length() != f.length()) {
+                    nf.delete()
+                    return "Copy failed"
+                }
+                f.delete()
+            } catch (e: Exception) {
+                nf.delete()
+                return "Move failed: ${e.message}"
+            }
+        }
+        j.path = nf.absolutePath
+        save()
+        return null
+    }
+
+    fun eta(j: Job): String {
+        if (j.rate <= 0 || j.state != "active") return ""
+        val left = if (j.hls) {
+            val per = if (j.done > 0) File(j.path).length() / j.done else 0L
+            (j.size - j.done) * per
+        } else j.size - j.done
+        if (left <= 0) return ""
+        val sec = left / j.rate
+        return " · " + when {
+            sec >= 3600 -> "${sec / 3600}h ${(sec / 60) % 60}m left"
+            sec >= 60 -> "${sec / 60}m ${sec % 60}s left"
+            else -> "${sec}s left"
+        }
     }
 
     fun remove(ctx: Context, j: Job, deleteFile: Boolean) {
@@ -219,8 +292,9 @@ object Downloads {
             try {
                 val s = Torrents.session()
                 val h = s.find(Sha1Hash.parseHex(j.hash))
+                val others = list().any { it.kind == "torrent" && it.hash == j.hash && (it.state == "active" || it.state == "paused") }
                 if (h != null && h.isValid && !Torrents.isStreaming(j.hash)) {
-                    if (deleteFile) s.remove(h, SessionHandle.DELETE_FILES) else s.remove(h)
+                    if (!others) s.remove(h) else applyTorrent(ctx, j.hash)
                 }
             } catch (e: Throwable) {
             }
@@ -249,54 +323,10 @@ object Downloads {
         val s = Torrents.session()
         var any = false
         var changed = false
-        for (j in list().filter { it.kind == "torrent" }) {
-            if (j.state != "active") continue
-            any = true
-            try {
-                val sha = Sha1Hash.parseHex(j.hash)
-                var h = s.find(sha)
-                if (h == null || !h.isValid) {
-                    File(j.dir).mkdirs()
-                    s.download(Torrents.magnet(j.hash, j.name, j.trackers), File(j.dir), TorrentFlags.DEFAULT_DONT_DOWNLOAD)
-                    h = s.find(sha)
-                }
-                if (h == null || !h.isValid) continue
-                val ti = h.torrentFile()
-                if (ti != null && !j.prioSet) {
-                    val fs = ti.files()
-                    var idx = j.fileIdx
-                    if (idx !in 0 until fs.numFiles()) idx = Torrents.bestFile(fs)
-                    if (!Torrents.isStreaming(j.hash)) {
-                        for (i in 0 until fs.numFiles()) h.filePriority(i, if (i == idx) Priority.DEFAULT else Priority.IGNORE)
-                    } else {
-                        h.filePriority(idx, Priority.DEFAULT)
-                    }
-                    h.resume()
-                    j.path = File(j.dir, fs.filePath(idx)).absolutePath
-                    j.size = fs.fileSize(idx)
-                    j.prioSet = true
-                    changed = true
-                }
-                val st = h.status()
-                j.rate = st.downloadRate()
-                j.seeds = st.numSeeds()
-                j.peers = st.numPeers()
-                if (j.prioSet) {
-                    j.done = st.totalWantedDone()
-                    if (st.totalWanted() > 0 && st.totalWantedDone() >= st.totalWanted()) {
-                        j.state = "done"
-                        j.done = j.size
-                        changed = true
-                        if (!Torrents.isStreaming(j.hash)) s.remove(h)
-                        try {
-                            android.media.MediaScannerConnection.scanFile(ctx, arrayOf(j.path), null, null)
-                        } catch (e: Exception) {
-                        }
-                    }
-                }
-            } catch (e: Throwable) {
-                j.err = e.toString()
-            }
+        val hashes = list().filter { it.kind == "torrent" && (it.state == "active" || it.state == "paused") }.map { it.hash }.distinct()
+        for (hash in hashes) {
+            if (tickTorrent(ctx, s, hash)) any = true
+            changed = true
         }
         for (j in list().filter { it.kind == "http" && it.state == "active" }) {
             any = true
@@ -304,6 +334,104 @@ object Downloads {
         }
         if (changed) save()
         return any || list().any { (it.kind == "torrent" || it.kind == "http") && it.state == "active" }
+    }
+
+    private val lastWanted = HashMap<String, Set<Int>>()
+
+    /** Re-apply file priorities for one torrent right away (pause/remove). */
+    fun applyTorrent(ctx: Context, hash: String) {
+        lastWanted.remove(hash)
+        try {
+            tickTorrent(ctx, Torrents.session(), hash)
+        } catch (e: Throwable) {
+        }
+        save()
+    }
+
+    /**
+     * One torrent can hold several of our downloads (e.g. episodes of a season pack). Only the files of
+     * active downloads are fetched; when nothing is left the torrent is removed, so nothing is seeded.
+     */
+    private fun tickTorrent(ctx: Context, s: org.libtorrent4j.SessionManager, hash: String): Boolean {
+        val jobs = list().filter { it.kind == "torrent" && it.hash == hash }
+        val active = jobs.filter { it.state == "active" }
+        val sha = Sha1Hash.parseHex(hash)
+        var h = s.find(sha)
+        val streaming = Torrents.isStreaming(hash)
+        if (active.isEmpty()) {
+            if (h != null && h.isValid && !streaming) {
+                if (jobs.none { it.state == "paused" }) s.remove(h) else h.pause()
+            }
+            return false
+        }
+        val first = active[0]
+        if (h == null || !h.isValid) {
+            File(first.dir).mkdirs()
+            val mag = if (first.url.startsWith("magnet:")) first.url else Torrents.magnet(hash, first.name, first.trackers)
+            s.download(mag, File(first.dir), TorrentFlags.DEFAULT_DONT_DOWNLOAD)
+            h = s.find(sha)
+        }
+        if (h == null || !h.isValid) return true
+        val now = System.currentTimeMillis()
+        val st = h.status()
+        val ti = h.torrentFile()
+        for (j in active) {
+            if (j.startedAt == 0L) j.startedAt = now
+            j.rate = st.downloadRate() / active.size.coerceAtLeast(1)
+            j.seeds = st.numSeeds()
+            j.peers = st.numPeers()
+        }
+        if (ti == null) {
+            for (j in active) {
+                if (now - j.startedAt > 180_000 && st.numPeers() == 0) {
+                    j.state = "error"
+                    j.err = "No peers found (dead torrent). Try Restart later or pick another stream."
+                }
+            }
+            return true
+        }
+        val fs = ti.files()
+        for (j in jobs) {
+            if (j.fileIdx !in 0 until fs.numFiles()) j.fileIdx = Torrents.bestFile(fs)
+            if (j.path.isEmpty() || !j.prioSet) {
+                j.path = File(j.dir, fs.filePath(j.fileIdx)).absolutePath
+                j.size = fs.fileSize(j.fileIdx)
+                j.name = File(fs.filePath(j.fileIdx)).nameWithoutExtension
+                j.prioSet = true
+            }
+        }
+        val wanted = active.map { it.fileIdx }.toSet()
+        if (lastWanted[hash] != wanted) {
+            if (!streaming) {
+                for (i in 0 until fs.numFiles()) h.filePriority(i, if (i in wanted) Priority.DEFAULT else Priority.IGNORE)
+            } else for (i in wanted) h.filePriority(i, Priority.DEFAULT)
+            lastWanted[hash] = wanted
+        }
+        h.resume()
+        val prog = try {
+            h.fileProgress()
+        } catch (e: Throwable) {
+            null
+        }
+        for (j in active) {
+            val d = prog?.getOrNull(j.fileIdx) ?: 0L
+            j.done = d
+            if (j.size > 0 && d >= j.size) {
+                j.state = "done"
+                j.rate = 0
+                try {
+                    android.media.MediaScannerConnection.scanFile(ctx, arrayOf(j.path), null, null)
+                } catch (e: Exception) {
+                }
+            }
+        }
+        if (jobs.none { it.state == "active" || it.state == "paused" } && !streaming) {
+            // everything finished: take the torrent out of the session so it does not seed
+            s.remove(h)
+            lastWanted.remove(hash)
+            return false
+        }
+        return true
     }
 
     private val workers = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -623,10 +751,10 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                 "paused" -> if (j.hls) "Paused · $pct% · part ${j.done} / ${j.size}" else "Paused · $pct% · ${Downloads.gb(j.done)} / ${Downloads.gb(j.size)}"
                 "error" -> "Failed · ${j.err}"
                 else -> if (j.kind == "torrent" && !j.prioSet && j.size == 0L) "Finding peers… · seeds ${j.seeds} · peers ${j.peers}"
-                else if (j.hls) "$pct% · part ${j.done} / ${j.size} · ${j.rate / 1000} KB/s"
+                else if (j.hls) "$pct% · part ${j.done} / ${j.size} · ${j.rate / 1000} KB/s" + Downloads.eta(j)
                 else if (j.kind == "http" && j.size == 0L) "Starting… · ${Downloads.gb(j.done)}"
                 else "$pct% · ${Downloads.gb(j.done)} / ${Downloads.gb(j.size)}" +
-                    (if (j.kind == "torrent") " · ${j.rate / 1000} KB/s · ${j.seeds} seeds" else " · ${j.rate / 1000} KB/s")
+                    (if (j.kind == "torrent") " · ${j.rate / 1000} KB/s · ${j.seeds} seeds" else " · ${j.rate / 1000} KB/s") + Downloads.eta(j)
             }
             val playable = j.path.isNotEmpty() && File(j.path).exists()
             out.add(
@@ -639,6 +767,28 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                         if (playable) l.add("Play with VLC (built-in)" to { EngineOnce.set(); act.playPaths(listOf(j.path), 0) })
                         if (j.state == "active" && j.kind != "url") l.add("Pause" to { Downloads.pause(act, j); self?.reload() })
                         if (j.state == "paused" || (j.state == "error" && j.kind != "url")) l.add("Resume" to { Downloads.resume(act, j); self?.reload() })
+                        if (j.state == "error" || j.state == "paused" || j.state == "active") l.add("Restart download (from zero)" to {
+                            Downloads.restart(act, j); self?.reload()
+                        })
+                        if (j.state == "done" && playable) {
+                            l.add("Rename" to {
+                                act.promptText("New name", j.name) { n ->
+                                    val e = Downloads.rename(j, n)
+                                    if (e != null) act.overlay.showMessage("Rename", e)
+                                    self?.reload()
+                                }
+                            })
+                            l.add("Send to folder…" to {
+                                if (!act.hasAccess()) act.requestAccess()
+                                else act.push(FolderPickerScreen(act, "Send \"${j.name}\" to") { dir ->
+                                    var e: String? = null
+                                    act.runBusy("Moving…", { e = Downloads.move(j, dir) }) {
+                                        act.overlay.showMessage("Send to folder", e ?: "Moved to:\n$dir")
+                                        self?.reload()
+                                    }
+                                })
+                            })
+                        }
                         if (j.path.isNotEmpty()) l.add("Add to…" to { act.saveTo(SItem(j.name, "file", j.path, "", j.path)) })
                         l.add("Remove from list (keep file)" to { Downloads.remove(act, j, false); self?.reload() })
                         l.add("Delete file" to {

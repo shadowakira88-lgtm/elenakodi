@@ -487,7 +487,7 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
     go()
 }
 
-private fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {
+internal fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {
     val hash = s.optString("infoHash")
     val fileIdx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
     val trackers = ArrayList<String>()
@@ -516,7 +516,7 @@ private fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: Stri
                     if (u.isNotEmpty()) subs.add(u)
                 }
             }
-            subs.addAll(Stremio.subtitles(type, id))
+            if (id.isNotEmpty()) subs.addAll(Stremio.subtitles(type, id))
         } catch (e: Exception) {
             err = e.message ?: e.toString()
         } catch (e: Throwable) {

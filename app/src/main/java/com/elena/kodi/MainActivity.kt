@@ -68,6 +68,16 @@ class MainActivity : Activity() {
     }
 
     private fun handleOpen(i: Intent?) {
+        val d = i?.data
+        if (i?.action == Intent.ACTION_VIEW && d != null) {
+            val isTorrent = i.type == "application/x-bittorrent" || (d.lastPathSegment ?: "").lowercase().endsWith(".torrent") ||
+                d.scheme == "content" && (contentResolver.getType(d) ?: "") == "application/x-bittorrent"
+            if (isTorrent) {
+                i.data = null
+                ui.post { TorrentFile.openUri(this, d) }
+                return
+            }
+        }
         if (i?.getStringExtra("open") == "downloads") {
             i.removeExtra("open")
             ui.post { push(downloadsScreen(this)) }
