@@ -18,6 +18,7 @@ object Net {
             .build()
         val req = okhttp3.Request.Builder().url(url)
             .header("User-Agent", "ElenaKodi/1.0 (Android)")
+            .header("Cache-Control", "no-cache")
             .header("Accept", "application/json").build()
         cl.newCall(req).execute().use { r -> if (!r.isSuccessful) null else r.body?.string() }
     } catch (e: Exception) {
@@ -31,8 +32,12 @@ object Stremio {
 
     class Cat(
         val base: String, val addon: String, val type: String, val id: String, val name: String,
-        val searchable: Boolean, val browsable: Boolean
+        val searchable: Boolean, val browsable: Boolean,
+        val genres: List<String> = emptyList(), val genreRequired: Boolean = false
     )
+
+    /** Forget cached manifests so catalogs/add-on changes are picked up (called when Stremio opens). */
+    fun refresh() = cache.clear()
 
     fun norm(input: String): String {
         var u = input.trim().replace("stremio://", "https://")
@@ -97,6 +102,8 @@ object Stremio {
                 var searchable = false
                 var searchReq = false
                 var otherReq = false
+                var genreReq = false
+                val genres = ArrayList<String>()
                 val ex = c.optJSONArray("extra")
                 if (ex != null) {
                     for (j in 0 until ex.length()) {
@@ -106,25 +113,30 @@ object Stremio {
                         if (n == "search") {
                             searchable = true
                             if (req) searchReq = true
+                        } else if (n == "genre") {
+                            e.optJSONArray("options")?.let { o -> for (k in 0 until o.length()) genres.add(o.optString(k)) }
+                            if (req) genreReq = true
                         } else if (n != "skip" && req) {
                             otherReq = true
                         }
                     }
                 }
+                if (genres.isEmpty()) c.optJSONArray("genres")?.let { o -> for (k in 0 until o.length()) genres.add(o.optString(k)) }
                 val sup = c.optJSONArray("extraSupported")
                 if (sup != null) for (j in 0 until sup.length()) if (sup.optString(j) == "search") searchable = true
                 val rq = c.optJSONArray("extraRequired")
                 if (rq != null) {
                     for (j in 0 until rq.length()) {
                         val n = rq.optString(j)
-                        if (n == "search") searchReq = true else if (n != "skip") otherReq = true
+                        if (n == "search") searchReq = true else if (n == "genre") genreReq = true else if (n != "skip") otherReq = true
                     }
                 }
                 val id = c.optString("id")
                 out.add(
                     Cat(
                         base, m.optString("name", base), c.optString("type"), id,
-                        c.optString("name", id), searchable, !searchReq && !otherReq
+                        c.optString("name", id), searchable, !searchReq && !otherReq && !genreReq,
+                        genres.filter { it.isNotEmpty() }, genreReq
                     )
                 )
             }
@@ -132,8 +144,9 @@ object Stremio {
         return out
     }
 
-    fun catalogUrl(base: String, type: String, id: String, search: String?, skip: Int): String {
+    fun catalogUrl(base: String, type: String, id: String, search: String?, skip: Int, genre: String? = null): String {
         val parts = ArrayList<String>()
+        if (!genre.isNullOrEmpty()) parts.add("genre=" + enc(genre))
         if (!search.isNullOrEmpty()) parts.add("search=" + enc(search))
         if (skip > 0) parts.add("skip=$skip")
         val extra = if (parts.isEmpty()) "" else "/" + parts.joinToString("&")
@@ -187,13 +200,41 @@ private fun metaEntries(act: MainActivity, base: String, metas: JSONArray): List
     return out
 }
 
+private fun typeName(t: String) = when (t) {
+    "movie" -> "Movies"
+    "series" -> "Series"
+    "tv" -> "TV channels"
+    else -> t.replaceFirstChar { it.uppercase() }
+}
+
 fun stremioHome(act: MainActivity): AsyncList = AsyncList(act, "Stremio") {
     Torrents.warm()
+    Stremio.refresh() // always read the add-ons' current catalogs
     val out = ArrayList<Entry>()
-    out.add(Entry("Search", "Search all Stremio catalogs") {
-        act.promptText("Search Stremio", "") { q -> act.push(stremioSearch(act, q)) }
-    })
     val cats = Stremio.catalogs()
+    val types = cats.filter { it.searchable }.map { it.type }.distinct()
+    out.add(Entry("Search all", "Movies and series from every Stremio add-on") {
+        act.promptText("Search Stremio", "") { q -> act.push(stremioSearch(act, q, null)) }
+    })
+    for (t in types.filter { it == "movie" || it == "series" } + types.filter { it != "movie" && it != "series" }) {
+        out.add(Entry("Search ${typeName(t).lowercase()}", "Only ${typeName(t).lowercase()}") {
+            act.promptText("Search ${typeName(t).lowercase()}", "") { q -> act.push(stremioSearch(act, q, t)) }
+        })
+    }
+    // category browsing: genres (and years) offered by the catalogs
+    for (c in cats.filter { it.genres.isNotEmpty() }) {
+        val isYear = c.genres.all { it.matches(Regex("\\d{4}")) }
+        val label = if (isYear) "${typeName(c.type)} by year" else "${typeName(c.type)} by category · ${c.name}"
+        out.add(Entry(label, "${c.addon} · ${c.genres.size} ${if (isYear) "years" else "categories"}") {
+            act.push(stremioGenres(act, c))
+        })
+        if (isYear) {
+            val newest = c.genres.maxOrNull()
+            if (newest != null) out.add(Entry("New ${typeName(c.type).lowercase()} $newest", "${c.addon} · latest releases") {
+                act.push(stremioCatalog(act, c.base, c.type, c.id, "${typeName(c.type)} $newest", null, 0, newest))
+            })
+        }
+    }
     for (c in cats.filter { it.browsable }) {
         out.add(Entry(c.name, "${c.addon} · ${c.type}", save = SItem("${c.name} (${c.type})", "stremiocat", "${c.base}|${c.type}|${c.id}")) {
             act.push(stremioCatalog(act, c.base, c.type, c.id, c.name, null, 0))
@@ -206,9 +247,19 @@ fun stremioHome(act: MainActivity): AsyncList = AsyncList(act, "Stremio") {
     out
 }
 
-fun stremioCatalog(act: MainActivity, base: String, type: String, id: String, title: String, search: String?, skip: Int): AsyncList {
+fun stremioGenres(act: MainActivity, c: Stremio.Cat): ListScreen = ListScreen(act, "${typeName(c.type)} · ${c.name}") {
+    val out = ArrayList<Entry>()
+    val opts = if (c.genres.all { it.matches(Regex("\\d{4}")) }) c.genres.sortedDescending() else c.genres
+    if (!c.genreRequired) out.add(Entry("All", c.name) { act.push(stremioCatalog(act, c.base, c.type, c.id, c.name, null, 0)) })
+    for (g in opts) out.add(Entry(g, "${typeName(c.type)} · ${c.addon}") {
+        act.push(stremioCatalog(act, c.base, c.type, c.id, "$g · ${typeName(c.type)}", null, 0, g))
+    })
+    out
+}
+
+fun stremioCatalog(act: MainActivity, base: String, type: String, id: String, title: String, search: String?, skip: Int, genre: String? = null): AsyncList {
     val s = AsyncList(act, title) {
-        val t = Net.get(Stremio.catalogUrl(base, type, id, search, skip), 25000)
+        val t = Net.get(Stremio.catalogUrl(base, type, id, search, skip, genre), 25000)
         if (t == null) {
             listOf(Entry("Could not load", "Check your internet connection") {})
         } else {
@@ -218,7 +269,7 @@ fun stremioCatalog(act: MainActivity, base: String, type: String, id: String, ti
                 out.add(Entry("Nothing found", "") {})
             } else if (metas.length() >= 10) {
                 out.add(Entry("More…", "Next page") {
-                    act.push(stremioCatalog(act, base, type, id, title, search, skip + metas.length()))
+                    act.push(stremioCatalog(act, base, type, id, title, search, skip + metas.length(), genre))
                 })
             }
             out
@@ -228,11 +279,11 @@ fun stremioCatalog(act: MainActivity, base: String, type: String, id: String, ti
     return s
 }
 
-fun stremioSearch(act: MainActivity, q: String): AsyncList {
-    val s = AsyncList(act, "Search: $q") {
+fun stremioSearch(act: MainActivity, q: String, type: String? = null): AsyncList {
+    val s = AsyncList(act, "Search" + (if (type != null) " ${typeName(type).lowercase()}" else "") + ": $q") {
         val out = ArrayList<Entry>()
         val seen = HashSet<String>()
-        for (c in Stremio.catalogs().filter { it.searchable }) {
+        for (c in Stremio.catalogs().filter { it.searchable && (type == null || it.type == type) }) {
             val t = Net.get(Stremio.catalogUrl(c.base, c.type, c.id, q, 0), 25000) ?: continue
             try {
                 val metas = JSONObject(t).optJSONArray("metas") ?: continue
