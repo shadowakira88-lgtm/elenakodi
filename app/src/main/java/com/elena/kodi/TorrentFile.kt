@@ -39,16 +39,8 @@ object TorrentFile {
         }
         val fs = ti.files()
         val hash = ti.infoHash().toHex()
-        val magnet = try {
-            ti.makeMagnetUri()
-        } catch (e: Throwable) {
-            Torrents.magnet(hash, ti.name(), emptyList())
-        }
-        val trackers = try {
-            ti.trackers().map { it.url() }
-        } catch (e: Throwable) {
-            emptyList()
-        }
+        val trackers = announceUrls(bytes)
+        val magnet = Torrents.magnet(hash, ti.name(), trackers)
         val vids = ArrayList<Int>()
         val subs = ArrayList<Int>()
         for (i in 0 until fs.numFiles()) {
@@ -94,6 +86,77 @@ object TorrentFile {
             }
             out
         })
+    }
+
+    /** Tracker URLs ("announce" / "announce-list") read straight from the bencoded file. */
+    private fun announceUrls(b: ByteArray): List<String> {
+        val out = LinkedHashSet<String>()
+        var i = 0
+        fun str(): String? {
+            var j = i
+            while (j < b.size && b[j] in '0'.code.toByte()..'9'.code.toByte()) j++
+            if (j >= b.size || b[j] != ':'.code.toByte() || j == i) return null
+            val n = String(b, i, j - i).toIntOrNull() ?: return null
+            if (j + 1 + n > b.size) return null
+            val v = String(b, j + 1, n, Charsets.UTF_8)
+            i = j + 1 + n
+            return v
+        }
+        fun skip(depth: Int): Boolean {
+            if (i >= b.size || depth > 64) return false
+            when (b[i].toInt().toChar()) {
+                'i' -> {
+                    while (i < b.size && b[i] != 'e'.code.toByte()) i++
+                    i++
+                }
+                'l', 'd' -> {
+                    i++
+                    while (i < b.size && b[i] != 'e'.code.toByte()) if (!skip(depth + 1)) return false
+                    i++
+                }
+                else -> str() ?: return false
+            }
+            return true
+        }
+        fun collect(depth: Int) {
+            if (i >= b.size || depth > 8) return
+            when (b[i].toInt().toChar()) {
+                'l' -> {
+                    i++
+                    while (i < b.size && b[i] != 'e'.code.toByte()) {
+                        if (b[i].toInt().toChar() == 'l') collect(depth + 1)
+                        else {
+                            val st = i
+                            val v = str()
+                            if (v == null) {
+                                i = st
+                                if (!skip(depth + 1)) return
+                            } else if (v.startsWith("http") || v.startsWith("udp")) out.add(v)
+                        }
+                    }
+                    i++
+                }
+                else -> {
+                    val st = i
+                    val v = str()
+                    if (v != null && (v.startsWith("http") || v.startsWith("udp"))) out.add(v)
+                    else {
+                        i = st
+                        skip(depth)
+                    }
+                }
+            }
+        }
+        try {
+            if (b.isEmpty() || b[0] != 'd'.code.toByte()) return emptyList()
+            i = 1
+            while (i < b.size && b[i] != 'e'.code.toByte()) {
+                val k = str() ?: break
+                if (k == "announce" || k == "announce-list") collect(0) else if (!skip(0)) break
+            }
+        } catch (e: Exception) {
+        }
+        return out.toList()
     }
 
     private fun streamFile(act: MainActivity, hash: String, idx: Int, name: String, trackers: List<String>) {
