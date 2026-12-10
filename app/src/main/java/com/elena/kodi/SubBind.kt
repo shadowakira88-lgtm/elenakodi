@@ -71,8 +71,8 @@ object SubBind {
      * Copies the video into a new .mkv with the subtitle as a track (no re-encoding, so quality is the same).
      * Runs with the VLC engine. [done] gets the new file, or null + error text.
      */
-    fun bind(ctx: Context, video: File, srt: File, progress: (Int) -> Unit, done: (File?, String?) -> Unit): () -> Unit {
-        val out = File(video.parentFile, video.nameWithoutExtension + ".sub.mkv")
+    fun bind(ctx: Context, video: File, srt: File?, progress: (Int) -> Unit, done: (File?, String?) -> Unit, outFile: File? = null): () -> Unit {
+        val out = outFile ?: File(video.parentFile, video.nameWithoutExtension + ".sub.mkv")
         out.delete()
         val ui = Handler(Looper.getMainLooper())
         val lib = LibVLC(ctx.applicationContext, arrayListOf("--no-audio", "--no-video", "--sout-mux-caching=1500"))
@@ -97,7 +97,7 @@ object SubBind {
             }
         }
         val m = Media(lib, video.absolutePath)
-        m.addOption(":sub-file=${srt.absolutePath}")
+        if (srt != null) m.addOption(":sub-file=${srt.absolutePath}")
         m.addOption(":sout=#std{access=file,mux=mkv,dst='${out.absolutePath.replace("'", "\\'")}'}")
         m.addOption(":sout-all")
         m.addOption(":sout-keep")

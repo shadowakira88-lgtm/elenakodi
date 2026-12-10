@@ -1262,6 +1262,7 @@ class PlayerActivity : Activity(), Player.Listener {
                         listOf("Keep both files", "Replace the original video"), 0
                     ) { r ->
                         if (r == 1) {
+                            // the result is always .mkv (e.g. movie.mp4 becomes movie.mkv)
                             val target = File(video.parentFile, video.nameWithoutExtension + ".mkv")
                             if (video.delete()) {
                                 if (target.exists() && target != video) target.delete()
@@ -1272,27 +1273,39 @@ class PlayerActivity : Activity(), Player.Listener {
                     }
                 }
             }
-            val cancel: () -> Unit
-            if (video.extension.equals("mkv", true)) {
-                // our own MKV writer: adds a real subtitle track (default), keeps seeking working
-                val stop = java.util.concurrent.atomic.AtomicBoolean(false)
-                val out = File(video.parentFile, video.nameWithoutExtension + ".sub.mkv")
-                val list = cues.map { MkvMux.Cue((it.start + delayMs).coerceAtLeast(0), (it.end + delayMs).coerceAtLeast(1), it.text.toString().trim()) }
-                val langCode = Regex("\\b(eng|may|msa|ind|chi|zho|ara|jpn|kor|spa|fre|fra|ger|deu|ita|por|rus|tha|vie|hin)\\b", RegexOption.IGNORE_CASE)
-                    .find(subLabel.lowercase())?.value ?: "und"
+            val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+            var vlcCancel: (() -> Unit)? = null
+            val out = File(video.parentFile, video.nameWithoutExtension + ".sub.mkv")
+            val list = cues.map { MkvMux.Cue((it.start + delayMs).coerceAtLeast(0), (it.end + delayMs).coerceAtLeast(1), it.text.toString().trim()) }
+            val langCode = Regex("\\b(eng|may|msa|ind|chi|zho|ara|jpn|kor|spa|fre|fra|ger|deu|ita|por|rus|tha|vie|hin)\\b", RegexOption.IGNORE_CASE)
+                .find(subLabel.lowercase())?.value ?: "und"
+            // step 2: our own MKV writer adds a real (default) subtitle track, no re-encoding
+            val addTrack: (File, Boolean) -> Unit = { mkv, tmp ->
                 Thread {
-                    val err = MkvMux.addSubtitle(video, out, list, langCode, "Bound subtitle · $subLabel", { pct ->
-                        ui.post { status?.invoke("Adding subtitle track… $pct%\n(no re-encoding, same quality)") }
+                    val err = MkvMux.addSubtitle(mkv, out, list, langCode, "Bound subtitle · $subLabel", { pct ->
+                        ui.post { status?.invoke((if (tmp) "Step 2/2: " else "") + "Adding subtitle track… $pct%\n(no re-encoding, same quality)") }
                     }, { stop.get() })
+                    if (tmp) mkv.delete()
                     ui.post { if (err == null) onDone(out, null) else onDone(null, err) }
                 }.start()
-                cancel = { stop.set(true) }
-            } else {
-                val srt = File(cacheDir, "bind.srt")
-                SubBind.writeSrt(cues, delayMs, srt)
-                cancel = SubBind.bind(this, video, srt, { pct -> ui.post { status?.invoke("Copying video with subtitle… $pct%") } }, onDone)
             }
-            status = overlay.showMessage("Bind subtitle", "Adding subtitle track… 0%\n(no re-encoding, same quality)", null)
+            if (video.extension.equals("mkv", true)) {
+                addTrack(video, false)
+            } else {
+                // other formats (mp4, avi, mov, ts…): step 1 copies the streams into an MKV with VLC (no re-encoding)
+                val tmp = File(video.parentFile, video.nameWithoutExtension + ".tmp-remux.mkv")
+                vlcCancel = SubBind.bind(this, video, null, { pct -> ui.post { status?.invoke("Step 1/2: converting to MKV… $pct%\n(no re-encoding, same quality)") } }, { mkv, err ->
+                    if (mkv == null || stop.get()) {
+                        tmp.delete()
+                        onDone(null, err ?: "Cancelled")
+                    } else addTrack(mkv, true)
+                }, tmp)
+            }
+            val cancel: () -> Unit = {
+                stop.set(true)
+                vlcCancel?.invoke()
+            }
+            status = overlay.showMessage("Bind subtitle", "Starting…\n(no re-encoding, same quality)", null)
             overlay.setOnCancel { cancel() }
         }
     }
