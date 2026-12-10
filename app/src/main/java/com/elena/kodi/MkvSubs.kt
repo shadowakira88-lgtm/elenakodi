@@ -10,7 +10,7 @@ import java.io.RandomAccessFile
  * embedded subtitles are not drawn. Picture subtitles (PGS / VobSub) can't be converted to text.
  */
 object MkvSubs {
-    class Track(val num: Long, val codec: String, val lang: String, val name: String) {
+    class Track(val num: Long, val codec: String, val lang: String, val name: String, val isDefault: Boolean = false) {
         val cues = ArrayList<Triple<Long, Long, String>>()
     }
 
@@ -150,6 +150,7 @@ object MkvSubs {
         var lang = "und"
         var bcp = ""
         var name = ""
+        var def = true
         while (r.pos < end) {
             val id = vint(r, true)
             val size = vint(r, false)
@@ -161,12 +162,13 @@ object MkvSubs {
                 0x22B59CL -> lang = str(r, size)
                 0x22B59DL -> bcp = str(r, size)
                 0x536EL -> name = str(r, size)
+                0x88L -> def = uint(r, size) != 0L
             }
             r.pos = st + size
         }
         if (type != 17L) return null
         if (!(codec == "S_TEXT/UTF8" || codec == "S_TEXT/ASS" || codec == "S_TEXT/SSA" || codec == "S_ASS" || codec == "S_SSA")) return null
-        return Track(num, codec, bcp.ifEmpty { lang }, name)
+        return Track(num, codec, bcp.ifEmpty { lang }, name, def)
     }
 
     private fun readBlock(r: R, end: Long, clusterTime: Long, dur: Long, tracks: Map<Long, Track>, scale: Long) {
@@ -211,7 +213,8 @@ object MkvSubs {
                     sb.append(i + 1).append('\n').append(ts(c.first)).append(" --> ").append(ts(c.second)).append('\n')
                         .append(c.third).append("\n\n")
                 }
-                val label = SubSearch.langName(t.lang.substringBefore('-')).let { if (t.name.isNotEmpty()) "$it · ${t.name}" else it }
+                val label = SubSearch.langName(t.lang.substringBefore('-')).let { if (t.name.isNotEmpty()) "$it · ${t.name}" else it } +
+                    (if (t.isDefault && tracks.size > 1) " (default)" else "")
                 File(dir, "${t.num}.${label.replace(Regex("[^A-Za-z0-9 ·()_-]"), "_")}.srt").writeText(sb.toString())
             }
             done.writeText("ok")

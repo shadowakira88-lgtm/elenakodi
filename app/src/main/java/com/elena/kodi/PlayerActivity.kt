@@ -856,10 +856,12 @@ class PlayerActivity : Activity(), Player.Listener {
                 if (list.isEmpty()) return@post
                 extSubs = list.map { (label, file) -> SubSource(label, label.lowercase(), file.absolutePath, null) } + extSubs
                 toast("${list.size} embedded subtitle${if (list.size > 1) "s" else ""} ready — see Subtitles")
-                if (subMode == 0 && Prefs.subAuto && !subChosen) {
+                if (subMode == 0 && !subChosen) {
+                    // a subtitle bound into the file is marked default: show it straight away
+                    val bound = extSubs.indexOfFirst { it.label.endsWith("(default)") || it.label.contains("Bound subtitle") }
                     val code = Cfg.langCodes.getOrElse(Prefs.subLang) { "" }
                     val want = if (code.isEmpty()) "" else SubSearch.langName(code).lowercase()
-                    val i = extSubs.indexOfFirst { want.isNotEmpty() && it.lang.contains(want) }
+                    val i = if (bound >= 0) bound else if (Prefs.subAuto) extSubs.indexOfFirst { want.isNotEmpty() && it.lang.contains(want) } else -1
                     if (i >= 0) selectExternal(i)
                 }
             }
@@ -1248,11 +1250,9 @@ class PlayerActivity : Activity(), Player.Listener {
             listOf("Yes — subtitle is in sync", "Cancel"), 1
         ) { c ->
             if (c != 0) return@showChoice
-            val srt = File(cacheDir, "bind.srt")
-            SubBind.writeSrt(cues, delayMs, srt)
             player?.pause()
             var status: ((String) -> Unit)? = null
-            val cancel = SubBind.bind(this, video, srt, { pct -> status?.invoke("Copying video with subtitle… $pct%") }) { out, err ->
+            val onDone: (File?, String?) -> Unit = { out, err ->
                 overlay.dismiss()
                 if (out == null) {
                     overlay.showMessage("Bind subtitle", err ?: "Failed", "OK", true)
@@ -1266,13 +1266,33 @@ class PlayerActivity : Activity(), Player.Listener {
                             if (video.delete()) {
                                 if (target.exists() && target != video) target.delete()
                                 out.renameTo(target)
-                                toast("Replaced: ${target.name}")
+                                overlay.showMessage("Replaced", "${target.name} now has the subtitle inside.\nClose and open the video again to see it (the subtitle .srt file is no longer needed).")
                             } else toast("Could not delete the original")
                         } else toast("Saved: ${out.name}")
                     }
                 }
             }
-            status = overlay.showMessage("Bind subtitle", "Copying video with subtitle… 0%\n(no re-encoding, same quality)", null)
+            val cancel: () -> Unit
+            if (video.extension.equals("mkv", true)) {
+                // our own MKV writer: adds a real subtitle track (default), keeps seeking working
+                val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+                val out = File(video.parentFile, video.nameWithoutExtension + ".sub.mkv")
+                val list = cues.map { MkvMux.Cue((it.start + delayMs).coerceAtLeast(0), (it.end + delayMs).coerceAtLeast(1), it.text.toString().trim()) }
+                val langCode = Regex("\\b(eng|may|msa|ind|chi|zho|ara|jpn|kor|spa|fre|fra|ger|deu|ita|por|rus|tha|vie|hin)\\b", RegexOption.IGNORE_CASE)
+                    .find(subLabel.lowercase())?.value ?: "und"
+                Thread {
+                    val err = MkvMux.addSubtitle(video, out, list, langCode, "Bound subtitle · $subLabel", { pct ->
+                        ui.post { status?.invoke("Adding subtitle track… $pct%\n(no re-encoding, same quality)") }
+                    }, { stop.get() })
+                    ui.post { if (err == null) onDone(out, null) else onDone(null, err) }
+                }.start()
+                cancel = { stop.set(true) }
+            } else {
+                val srt = File(cacheDir, "bind.srt")
+                SubBind.writeSrt(cues, delayMs, srt)
+                cancel = SubBind.bind(this, video, srt, { pct -> ui.post { status?.invoke("Copying video with subtitle… $pct%") } }, onDone)
+            }
+            status = overlay.showMessage("Bind subtitle", "Adding subtitle track… 0%\n(no re-encoding, same quality)", null)
             overlay.setOnCancel { cancel() }
         }
     }
