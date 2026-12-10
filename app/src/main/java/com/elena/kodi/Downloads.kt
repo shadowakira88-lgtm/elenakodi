@@ -28,8 +28,11 @@ object Downloads {
         var state: String = "active", var path: String = "", var size: Long = 0, var done: Long = 0,
         var dmId: Long = -1, var err: String = "",
         val url: String = "", val hdr: String = "", var hls: Boolean = false, val meta: String = "",
-        var extras: List<Int> = emptyList(), val subsOnly: Boolean = false, val subsFor: String = ""
+        var extras: List<Int> = emptyList(), val subsOnly: Boolean = false, val subsFor: String = "",
+        var placed: List<String> = emptyList()
     ) {
+        @Volatile var lastDone = -1L
+        @Volatile var lastChange = 0L
         @Volatile var rate = 0
         @Volatile var seeds = 0
         @Volatile var peers = 0
@@ -55,7 +58,8 @@ object Downloads {
                         o.optInt("idx", -1), tr, o.optString("dir"), o.optString("state", "active"),
                         o.optString("path"), o.optLong("size"), o.optLong("done"), o.optLong("dm", -1), o.optString("err"),
                         o.optString("url"), o.optString("hdr"), o.optBoolean("hls"), o.optString("meta"),
-                        o.optString("ex").split(',').mapNotNull { it.toIntOrNull() }, o.optBoolean("so"), o.optString("sf")
+                        o.optString("ex").split(',').mapNotNull { it.toIntOrNull() }, o.optBoolean("so"), o.optString("sf"),
+                        o.optString("pl").split('\n').filter { it.isNotEmpty() }
                     )
                 )
             }
@@ -74,7 +78,7 @@ object Downloads {
                     .put("tr", JSONArray(j.trackers)).put("dir", j.dir).put("state", j.state).put("path", j.path)
                     .put("size", j.size).put("done", j.done).put("dm", j.dmId).put("err", j.err)
                     .put("url", j.url).put("hdr", j.hdr).put("hls", j.hls).put("meta", j.meta)
-                    .put("ex", j.extras.joinToString(",")).put("so", j.subsOnly).put("sf", j.subsFor)
+                    .put("ex", j.extras.joinToString(",")).put("so", j.subsOnly).put("sf", j.subsFor).put("pl", j.placed.joinToString("\n"))
             )
         }
         Prefs.sp.edit().putString("downloads_v1", a.toString()).apply()
@@ -212,7 +216,7 @@ object Downloads {
     fun restart(ctx: Context, j: Job) {
         if (j.kind == "url") return
         try {
-            if (j.path.isNotEmpty()) {
+            if (j.path.isNotEmpty() && !j.subsOnly) {
                 File(j.path).delete()
                 File(j.path + ".parts").delete()
             }
@@ -307,7 +311,7 @@ object Downloads {
             } catch (e: Exception) {
             }
         }
-        if (deleteFile && j.path.isNotEmpty()) {
+        if (deleteFile && j.path.isNotEmpty() && !j.subsOnly) {
             try {
                 File(j.path).delete()
             } catch (e: Exception) {
@@ -435,13 +439,19 @@ object Downloads {
         }
         for (j in active) {
             if (j.state != "active") continue
-            val subsDone = j.extras.all { (prog?.getOrNull(it) ?: 0L) >= fs.fileSize(it) }
+            var subsDone = j.extras.all { (prog?.getOrNull(it) ?: 0L) >= fs.fileSize(it) }
             val d = if (j.subsOnly) j.extras.sumOf { prog?.getOrNull(it) ?: 0L } else prog?.getOrNull(j.fileIdx) ?: 0L
+            if (d != j.lastDone) {
+                j.lastDone = d
+                j.lastChange = now
+            }
             j.done = d
-            if (j.size > 0 && d >= j.size && subsDone) {
+            // subtitle files are tiny: if the last bit is stuck for a minute, keep the complete ones
+            if (j.subsOnly && j.size > 0 && d >= j.size * 9 / 10 && now - j.lastChange > 60_000) subsDone = true
+            if (j.size > 0 && (d >= j.size || (j.subsOnly && subsDone)) && subsDone) {
                 j.state = "done"
                 j.rate = 0
-                placeSubs(j, fs)
+                placeSubs(j, fs, prog)
                 if (j.extras.isEmpty() && !j.subsOnly) SubBind.autoFetch(ctx, j)
                 try {
                     android.media.MediaScannerConnection.scanFile(ctx, arrayOf(j.path), null, null)
@@ -475,27 +485,29 @@ object Downloads {
     }
 
     /** Puts the torrent's subtitle files next to the video, named after it, so the player finds them. */
-    private fun placeSubs(j: Job, fs: org.libtorrent4j.FileStorage) {
+    private fun placeSubs(j: Job, fs: org.libtorrent4j.FileStorage, prog: LongArray?) {
         val video = File(j.path)
         val dir = video.parentFile ?: return
         val used = HashSet<String>()
+        val placed = ArrayList<String>()
         for (e in j.extras) {
             try {
                 val src = File(j.dir, fs.filePath(e))
-                if (!src.isFile) continue
+                if (!src.isFile || (prog?.getOrNull(e) ?: 0L) < fs.fileSize(e)) continue
                 var label = src.nameWithoutExtension.replace(video.nameWithoutExtension, "").trim('.', '_', ' ', '-')
                 if (label.isEmpty()) label = src.parentFile?.name ?: "sub"
                 var dest = File(dir, "${video.nameWithoutExtension}.$label.${src.extension}")
                 var k = 2
                 while ((dest.exists() && dest != src) || !used.add(dest.name)) dest = File(dir, "${video.nameWithoutExtension}.$label.$k.${src.extension}").also { k++ }
-                if (dest == src) continue
-                if (!src.renameTo(dest)) {
+                if (dest != src && !src.renameTo(dest)) {
                     src.copyTo(dest, true)
                     src.delete()
                 }
+                placed.add(dest.absolutePath)
             } catch (e: Exception) {
             }
         }
+        j.placed = placed
     }
 
     /** Subtitle files of a torrent whose video was not downloaded here: saved in the download folder, named after the video. */
@@ -838,6 +850,42 @@ fun downloadsScreen(act: MainActivity): ListScreen {
         })
         for (j in Downloads.list().reversed()) {
             val pct = if (j.size > 0) (j.done * 100 / j.size).toInt() else 0
+            if (j.subsOnly) {
+                val vid = File(j.path)
+                val langs = j.placed.map { File(it).nameWithoutExtension.removePrefix(vid.nameWithoutExtension).trim('.') }
+                out.add(
+                    Entry(
+                        title = "Subtitles · " + vid.nameWithoutExtension,
+                        sub = when (j.state) {
+                            "done" -> "${j.placed.size} subtitle files (.srt) saved next to the video · " + langs.take(6).joinToString(", ") +
+                                (if (langs.size > 6) "…" else "")
+                            "error" -> "Failed · ${j.err}"
+                            "paused" -> "Paused · $pct%"
+                            else -> "Getting subtitle files… $pct%"
+                        },
+                        right = if (j.state == "active") "$pct%" else "",
+                        progress = if (j.size > 0) j.done.toFloat() / j.size else 0f,
+                        menu = {
+                            val l = ArrayList<Pair<String, () -> Unit>>()
+                            if (vid.isFile) l.add("Play the video (subtitles are in the Subtitles menu)" to { act.playPaths(listOf(vid.absolutePath), 0) })
+                            if (j.placed.isNotEmpty()) l.add("Show subtitle files" to {
+                                act.overlay.showMessage("Subtitle files", "Folder: ${vid.parent}\n\n" + j.placed.joinToString("\n") { File(it).name })
+                            })
+                            if (j.state != "done") l.add("Restart" to { Downloads.restart(act, j); self?.reload() })
+                            l.add("Remove from list (keep subtitles)" to { Downloads.remove(act, j, false); self?.reload() })
+                            if (j.placed.isNotEmpty()) l.add("Delete these subtitle files" to {
+                                for (f in j.placed) File(f).delete()
+                                Downloads.remove(act, j, false)
+                                self?.reload()
+                            })
+                            l
+                        }
+                    ) {
+                        if (vid.isFile && j.state == "done") act.playPaths(listOf(vid.absolutePath), 0) else act.showContext()
+                    }
+                )
+                continue
+            }
             val sub = when (j.state) {
                 "done" -> "Done · ${if (j.hls) Downloads.gb(File(j.path).length()) else Downloads.gb(j.size)} · ${j.path}"
                 "paused" -> if (j.hls) "Paused · $pct% · part ${j.done} / ${j.size}" else "Paused · $pct% · ${Downloads.gb(j.done)} / ${Downloads.gb(j.size)}"
