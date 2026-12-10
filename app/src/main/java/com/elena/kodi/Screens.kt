@@ -305,20 +305,27 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
     private fun folderEntries(kind: String) {
         for (d in MediaDirs.get(kind)) {
-            val nm = File(d).name.ifEmpty { d }
-            sub(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) }
+            if (d.startsWith("peer:")) {
+                val label = PeerDirs.label(d)
+                sub(label) { PeerDirs.open(act, d, label) }
+            } else {
+                val nm = File(d).name.ifEmpty { d }
+                sub(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) }
+            }
         }
-        sub("Paired devices") { act.push(pairedDevicesScreen(act)) }
-        // shown only once something has been saved there ("Add to…" creates it)
-        if ((Saved.folder(kind, emptyList())?.let { Saved.count(it) + it.folders.size } ?: 0) > 0) {
-            sub(if (kind == "movies") "Saved movies" else "Saved TV shows") { act.push(savedScreen(act, kind, emptyList())) }
+        // folders made with "Add to…" show up here directly, like the library folders
+        Saved.folder(kind, emptyList())?.let { root ->
+            for (f in root.folders) sub(f.name) { act.push(savedScreen(act, kind, listOf(f.name))) }
+            if (root.items.isNotEmpty()) sub(if (kind == "movies") "Other saved movies" else "Other saved shows") {
+                act.push(savedScreen(act, kind, emptyList()))
+            }
         }
         sub("Browse…") {
             if (!act.hasAccess()) {
                 act.requestAccess()
             } else {
                 val t = if (kind == "movies") "Browse for movies" else "Browse for TV shows"
-                act.push(FolderPickerScreen(act, t) { path -> MediaDirs.add(kind, path) })
+                act.push(FolderPickerScreen(act, t, withPeers = true) { path -> MediaDirs.add(kind, path) })
             }
         }
     }
@@ -475,8 +482,9 @@ class EntryCell(c: Context) : LinearLayout(c) {
     }
 
     fun bind(e: Entry) {
-        t1.text = e.title
-        t2.text = e.sub
+        // setting the same text again restarts the scrolling, so long names never reached their end
+        if (t1.text?.toString() != e.title) t1.text = e.title
+        if (t2.text?.toString() != e.sub) t2.text = e.sub
         t2.visibility = if (e.sub.isEmpty()) View.GONE else View.VISIBLE
         right.text = e.right
         if (e.progress > 0f) {
@@ -933,6 +941,17 @@ class FileBrowserScreen(act: MainActivity, private val pickExt: String = ".zip",
                 val label = if (r == Environment.getExternalStorageDirectory()) "Internal storage" else r.name
                 out.add(Entry(label, r.absolutePath) { go(r) })
             }
+            if (withPeers) {
+                for (p in Peers.all(act)) {
+                    out.add(Entry("\uD83D\uDCF1 ${p.name}", "Paired device (Elena Explorer)") {
+                        act.push(PeerDirs.picker(act, p, null, p.name) { pick ->
+                            onPick(pick)
+                            act.goHome()
+                        })
+                    })
+                }
+                out.add(Entry("+ Pair a device…", "Add a phone/TV paired in Elena Explorer") { act.push(pairedDevicesScreen(act)) })
+            }
             return out
         }
         out.add(Entry("..", "Up one level") { go(if (roots.contains(c)) null else c.parentFile) })
@@ -986,7 +1005,7 @@ class FileBrowserScreen(act: MainActivity, private val pickExt: String = ".zip",
 }
 
 /** Pilih folder untuk Movies / TV shows. */
-class FolderPickerScreen(act: MainActivity, title: String, private val onPick: (String) -> Unit) :
+class FolderPickerScreen(act: MainActivity, title: String, private val withPeers: Boolean = false, private val onPick: (String) -> Unit) :
     ListScreen(act, title, { emptyList() }) {
     private var cur: File? = null
     private val roots = Library.roots(act)
@@ -1175,7 +1194,7 @@ fun folderManagerScreen(act: MainActivity, kind: String, title: String): ListScr
         }
         out.add(Entry("Browse…", "Pick a folder; its videos get posters and fan art like Kodi") {
             if (!act.hasAccess()) act.requestAccess()
-            else act.push(FolderPickerScreen(act, "Add folder") { p -> MediaDirs.add(kind, p) })
+            else act.push(FolderPickerScreen(act, "Add folder", withPeers = true) { p -> MediaDirs.add(kind, p) })
         })
         out
     }

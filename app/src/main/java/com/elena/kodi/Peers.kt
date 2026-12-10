@@ -547,3 +547,49 @@ fun openExternal(act: android.app.Activity, pathOrUrl: String, title: String) {
         android.widget.Toast.makeText(act, "No other video player installed (try VLC from Play Store)", android.widget.Toast.LENGTH_LONG).show()
     }
 }
+
+/** Library folders that live on a paired device: stored as "peer:<deviceId>|<path>|<label>". */
+object PeerDirs {
+    fun make(p: Peer, path: String): String = "peer:${p.id}|$path|${p.name}"
+
+    fun label(d: String): String {
+        val parts = d.removePrefix("peer:").split('|')
+        val path = parts.getOrElse(1) { "" }
+        val dev = parts.getOrElse(2) { "Device" }
+        return path.trimEnd('/').substringAfterLast('/').ifEmpty { path } + " · " + dev
+    }
+
+    fun open(act: MainActivity, d: String, label: String) {
+        val parts = d.removePrefix("peer:").split('|')
+        val id = parts.getOrElse(0) { "" }
+        val path = parts.getOrElse(1) { "" }
+        var p: Peer? = null
+        act.runBusy("Connecting…", { p = Peers.find(act, id) }) {
+            val pp = p
+            if (pp == null) act.overlay.showMessage("Device not found", "This device is no longer paired in Elena Explorer.")
+            else act.push(peerFolderScreen(act, pp, path, label))
+        }
+    }
+
+    /** Folder chooser on a paired device, with "Use this folder" like the phone's own folders. */
+    fun picker(act: MainActivity, p: Peer, path: String?, title: String, onPick: (String) -> Unit): ListScreen {
+        return AsyncList(act, title) {
+            val out = ArrayList<Entry>()
+            try {
+                if (path == null) {
+                    for (r in Peers.roots(p)) out.add(Entry(r.name, r.path) {
+                        act.push(picker(act, p, r.path, r.name, onPick))
+                    })
+                } else {
+                    out.add(Entry("\u2714  Use this folder", "${p.name}: $path") { onPick(make(p, path)) })
+                    for (e in Peers.list(p, path).filter { it.dir && !it.name.startsWith(".") }.sortedBy { it.name.lowercase() }) {
+                        out.add(Entry(e.name) { act.push(picker(act, p, e.path, e.name, onPick)) })
+                    }
+                }
+            } catch (e: Exception) {
+                out.add(Entry("Cannot open ${p.name}", e.message ?: e.toString()) {})
+            }
+            out
+        }
+    }
+}

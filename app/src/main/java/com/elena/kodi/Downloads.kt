@@ -813,7 +813,7 @@ fun downloadsScreen(act: MainActivity): ListScreen {
     self = s
     val tick = object : Runnable {
         override fun run() {
-            if (act.current() === s && !act.overlay.isOpen) s.reload()
+            if (act.current() === s && !act.overlay.isOpen && Downloads.list().any { it.state == "active" }) s.reload()
             if (act.current() === s) act.ui.postDelayed(this, 2000)
         }
     }
