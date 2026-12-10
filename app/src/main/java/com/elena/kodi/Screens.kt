@@ -941,17 +941,6 @@ class FileBrowserScreen(act: MainActivity, private val pickExt: String = ".zip",
                 val label = if (r == Environment.getExternalStorageDirectory()) "Internal storage" else r.name
                 out.add(Entry(label, r.absolutePath) { go(r) })
             }
-            if (withPeers) {
-                for (p in Peers.all(act)) {
-                    out.add(Entry("\uD83D\uDCF1 ${p.name}", "Paired device (Elena Explorer)") {
-                        act.push(PeerDirs.picker(act, p, null, p.name) { pick ->
-                            onPick(pick)
-                            act.goHome()
-                        })
-                    })
-                }
-                out.add(Entry("+ Pair a device…", "Add a phone/TV paired in Elena Explorer") { act.push(pairedDevicesScreen(act)) })
-            }
             return out
         }
         out.add(Entry("..", "Up one level") { go(if (roots.contains(c)) null else c.parentFile) })
@@ -1021,6 +1010,17 @@ class FolderPickerScreen(act: MainActivity, title: String, private val withPeers
             for (r in roots) {
                 val label = if (r == Environment.getExternalStorageDirectory()) "Internal storage" else r.name
                 out.add(Entry(label, r.absolutePath) { go(r) })
+            }
+            if (withPeers) {
+                for (p in Peers.all(act)) {
+                    out.add(Entry("\uD83D\uDCF1 ${p.name}", "Paired device (Elena Explorer)") {
+                        act.push(PeerDirs.picker(act, p, null, p.name) { pick ->
+                            onPick(pick)
+                            act.goHome()
+                        })
+                    })
+                }
+                out.add(Entry("+ Pair a device…", "Add a phone/TV paired in Elena Explorer") { act.push(pairedDevicesScreen(act)) })
             }
             return out
         }
