@@ -1298,9 +1298,21 @@ fun controlsPanel(act: MainActivity): PanelScreen {
             panel?.refreshAll()
         }
     }
+    fun captureSys(a: SysAct) {
+        act.overlay.showMessage("Set: ${a.label}", "Press the button on your keypad…\n(Press Back to cancel)", null)
+        act.captureKey = { code ->
+            SysKeymap.set(a, code)
+            act.overlay.dismiss()
+            panel?.refreshAll()
+        }
+    }
+    // D-pad used inside Quick settings / Subtitles / Audio menus of the player (same as the app menus)
+    val menuKeys = listOf(SysAct.UP, SysAct.DOWN, SysAct.LEFT, SysAct.RIGHT, SysAct.CONFIRM, SysAct.BACK)
     val items = Act.values().map { a -> actionItem(a.label, { Keymap.nameOf(a) }) { capture(a) } } +
+        menuKeys.map { a -> actionItem("Menus: " + a.label, { SysKeymap.nameOf(a) }) { captureSys(a) } } +
         actionItem("Reset all to default") {
             Keymap.resetAll()
+            SysKeymap.resetAll()
             panel?.refreshAll()
         }
     val p = PanelScreen(act, "Gamepad controls", items.map { PRow(it.title, item = it) }, "system", "Press A on a row, then press the new button.")

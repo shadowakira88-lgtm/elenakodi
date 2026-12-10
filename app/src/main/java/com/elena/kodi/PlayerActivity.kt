@@ -953,6 +953,8 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     private fun switchToExo() {
+        if (switchingEngine || isFinishing) return
+        switchingEngine = true
         val pos = player?.currentPosition ?: 0L
         saveHistory()
         val i = Intent(this, PlayerActivity::class.java)
@@ -967,7 +969,12 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     /** Continue the same video in the VLC engine (same position, same subtitle list). */
+    @Volatile private var switchingEngine = false
+
     private fun openInVlc() {
+        // the error handler and the track check can both ask: only switch once (else two players stay open)
+        if (switchingEngine || isFinishing) return
+        switchingEngine = true
         val path = curPath() ?: return
         val pos = player?.currentPosition ?: 0L
         val subs = ArrayList<String>()
@@ -1199,7 +1206,7 @@ class PlayerActivity : Activity(), Player.Listener {
         labels.add("Search subtitles online…")
         acts.add { searchSubsOnline() }
         labels.add("Load subtitle from file…")
-        acts.add { pickSubFile() }
+        acts.add { browseSubFiles(null) }
         val local = curPath()?.let { cleanUrl(it) }?.takeIf { it.startsWith("/") }
         if (Prefs.subBind && local != null && subMode == 1 && cues.isNotEmpty()) {
             labels.add("Bind this subtitle into the video…")
@@ -1268,6 +1275,51 @@ class PlayerActivity : Activity(), Player.Listener {
             status = overlay.showMessage("Bind subtitle", "Copying video with subtitle… 0%\n(no re-encoding, same quality)", null)
             overlay.setOnCancel { cancel() }
         }
+    }
+
+    private val SUB_FILE_EXT = setOf("srt", "ass", "ssa", "vtt", "sub", "smi", "txt")
+
+    /** In-app browser for subtitle files (works in VR and with the keypad, unlike Android's picker). */
+    private fun browseSubFiles(dir0: File?) {
+        val cp = curPath()?.let { cleanUrl(it) }
+        val dir = dir0 ?: cp?.takeIf { it.startsWith("/") }?.let { File(it).parentFile } ?: Downloads.folder(this)
+        val labels = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        val roots = (getExternalFilesDirs(null) ?: emptyArray()).mapNotNull { f ->
+            f?.absolutePath?.substringBefore("/Android/")?.let { File(it) }
+        }.distinct()
+        dir.parentFile?.takeIf { it.canRead() }?.let { up ->
+            labels.add("‹ Up: ${up.name.ifEmpty { up.absolutePath }}")
+            acts.add { browseSubFiles(up) }
+        }
+        for (r in roots) {
+            if (r == dir) continue
+            labels.add("\uD83D\uDCBE ${if (r.absolutePath.contains("emulated")) "Internal storage" else r.name}")
+            acts.add { browseSubFiles(r) }
+        }
+        val kids = (dir.listFiles() ?: emptyArray()).filter { !it.name.startsWith(".") }
+        val subs = kids.filter { it.isFile && it.extension.lowercase() in SUB_FILE_EXT }.sortedBy { it.name.lowercase() }
+        for (f in subs) {
+            labels.add("\uD83D\uDCC4 ${f.name}")
+            acts.add { loadSubFile(f) }
+        }
+        for (d in kids.filter { it.isDirectory }.sortedBy { it.name.lowercase() }) {
+            labels.add("\uD83D\uDCC1 ${d.name}")
+            acts.add { browseSubFiles(d) }
+        }
+        labels.add("Use Android file picker…")
+        acts.add { pickSubFile() }
+        overlay.showChoice(dir.absolutePath.replace("/storage/emulated/0", "Internal"), labels, if (subs.isNotEmpty()) labels.indexOfFirst { it.startsWith("\uD83D\uDCC4") } else 0) { i -> acts[i]() }
+    }
+
+    private fun loadSubFile(f: File) {
+        val i = extSubs.indexOfFirst { it.path == f.absolutePath }
+        if (i >= 0) {
+            selectExternal(i)
+            return
+        }
+        extSubs = extSubs + SubSource(f.name, f.nameWithoutExtension.lowercase(), f.absolutePath, null)
+        selectExternal(extSubs.size - 1)
     }
 
     private fun pickSubFile() {
@@ -1448,10 +1500,18 @@ class PlayerActivity : Activity(), Player.Listener {
     override fun dispatchKeyEvent(e: KeyEvent?): Boolean {
         if (e == null) return super.dispatchKeyEvent(e)
         if (overlay.isOpen) {
-            if (e.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            // menus (Quick settings, Subtitles, Audio…) use the keypad mapping from Gamepad controls → "Menus:"
+            val sa = SysKeymap.actionFor(e.keyCode)
+            if (sa == SysAct.BACK || (sa == null && e.keyCode == KeyEvent.KEYCODE_BUTTON_B && !SysKeymap.isCustom(SysAct.BACK))) {
                 if (e.action == KeyEvent.ACTION_UP) overlay.dismiss()
                 return true
             }
+            if (sa != null && sa != SysAct.MENU && SysKeymap.isCustom(sa) && sa.target != e.keyCode) {
+                val handled = super.dispatchKeyEvent(KeyEvent(e.downTime, e.eventTime, e.action, sa.target, e.repeatCount, e.metaState))
+                if (!handled && e.action == KeyEvent.ACTION_DOWN && sa.target != KeyEvent.KEYCODE_DPAD_CENTER) moveFocus(sa.target)
+                return true
+            }
+            if (sa == null && SysKeymap.isDisabledDefault(e.keyCode) && e.keyCode != KeyEvent.KEYCODE_BACK) return true
             return super.dispatchKeyEvent(e)
         }
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
