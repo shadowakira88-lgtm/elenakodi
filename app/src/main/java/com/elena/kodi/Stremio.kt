@@ -1,6 +1,7 @@
 package com.elena.kodi
 
 import android.os.Build
+import java.io.File
 
 import android.net.Uri
 import org.json.JSONArray
@@ -356,6 +357,7 @@ private fun streamItems(act: MainActivity, type: String, id: String, display: St
                             l.add("Play with VLC (built-in)" to { EngineOnce.set(); playStream(act, s, type, id, display) })
                             val u = s.optString("url", "")
                             if (isTorrent || u.startsWith("http")) l.add("Download" to { downloadStream(act, s, display, firstLine, type, id) })
+                            l.add("Download subtitles only" to { downloadSubsOnly(act, s, firstLine, type, id) })
                             l
                         }
                     ) { playStream(act, s, type, id, display) }
@@ -511,6 +513,75 @@ fun streamLangs(e: Entry): Set<String> {
     for ((r, l) in WORD_LANG) if (r.containsMatchIn(txt)) out.add(l)
     if (out.count { it != "Multi / Dual audio" } >= 2) out.add("Multi / Dual audio")
     return out
+}
+
+/** Subtitles without the video: from inside the torrent, or the OpenSubtitles list Stremio shows. */
+private fun downloadSubsOnly(act: MainActivity, s: JSONObject, firstLine: String, type: String, id: String) {
+    val fileName = s.optJSONObject("behaviorHints")?.optString("filename", "")?.ifEmpty { null } ?: firstLine
+    val base = fileName.substringBeforeLast('.').ifEmpty { id }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    val labels = ArrayList<String>()
+    val acts = ArrayList<() -> Unit>()
+    if (s.has("infoHash")) {
+        labels.add("Subtitle files inside this torrent")
+        acts.add {
+            val trackers = ArrayList<String>()
+            s.optJSONArray("sources")?.let { src ->
+                for (i in 0 until src.length()) {
+                    val v = src.optString(i)
+                    if (v.startsWith("tracker:")) trackers.add(v.removePrefix("tracker:"))
+                }
+            }
+            val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
+            act.overlay.showMessage("Subtitles", Downloads.addSubsOnlyTorrent(act, s.optString("infoHash"), idx, trackers, base, if (id.isNotEmpty()) "$type|$id" else ""))
+        }
+    }
+    if (id.isNotEmpty()) {
+        labels.add("OpenSubtitles (same list as Stremio)")
+        acts.add {
+            var subs: List<SubSearch.Sub> = emptyList()
+            val parts = id.split(':')
+            act.runBusy("Getting subtitle list…", {
+                subs = SubSearch.subtitles(SubSearch.Title(parts[0], type, base, ""), parts.getOrNull(1)?.toIntOrNull() ?: 0, parts.getOrNull(2)?.toIntOrNull() ?: 0)
+            }) {
+                if (subs.isEmpty()) {
+                    act.overlay.showMessage("Subtitles", "No subtitles found for this title.")
+                    return@runBusy
+                }
+                val byLang = subs.groupBy { it.lang }
+                val langs = byLang.keys.sortedWith(compareBy({ val i = SubBind.preferredLangs().indexOf(it); if (i < 0) 99 else i }, { SubSearch.langName(it) }))
+                act.overlay.showChoice("Language", langs.map { "${SubSearch.langName(it)}  (${byLang.getValue(it).size})" }, 0) { li ->
+                    val l = langs[li]
+                    val files = byLang.getValue(l).take(5)
+                    var saved = 0
+                    val dir = Downloads.folder(act)
+                    act.runBusy("Downloading ${SubSearch.langName(l)} subtitles…", {
+                        files.forEachIndexed { i, f ->
+                            try {
+                                val b = SubSearch.download(f.url)
+                                if (b.size > 50) {
+                                    File(dir, "$base.$l${if (i > 0) ".${i + 1}" else ""}.srt").writeBytes(b)
+                                    saved++
+                                }
+                            } catch (e: Exception) {
+                            }
+                        }
+                    }) {
+                        act.overlay.showMessage(
+                            "Subtitles",
+                            if (saved == 0) "Download failed." else "Saved $saved ${SubSearch.langName(l)} subtitle file(s) to:\n${dir.absolutePath}\n\n" +
+                                "Named after the video ($base), so they show up automatically when that video is in the same folder. " +
+                                "If one is out of sync, pick #2, #3… in the player."
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (labels.isEmpty()) {
+        act.overlay.showMessage("Subtitles", "No subtitle source for this stream.")
+        return
+    }
+    act.overlay.showChoice("Download subtitles only", labels, 0) { i -> acts[i]() }
 }
 
 private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fileName: String, type: String = "", id: String = "") {

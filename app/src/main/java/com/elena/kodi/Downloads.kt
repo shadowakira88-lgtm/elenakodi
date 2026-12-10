@@ -395,7 +395,7 @@ object Downloads {
         }
         val fs = ti.files()
         for (j in jobs) {
-            if (j.subsOnly && !j.prioSet) {
+            if (j.subsOnly && !j.prioSet && !j.subsFor.endsWith("/")) {
                 val want = File(j.subsFor).nameWithoutExtension
                 j.fileIdx = (0 until fs.numFiles()).firstOrNull { File(fs.filePath(it)).nameWithoutExtension == want }
                     ?: if (j.fileIdx in 0 until fs.numFiles()) j.fileIdx else Torrents.bestFile(fs)
@@ -405,7 +405,8 @@ object Downloads {
                 // subtitle files that belong to this video (separate .srt/.ass in the torrent, e.g. a Subs folder)
                 j.extras = subtitleFiles(fs, j.fileIdx)
                 if (j.subsOnly) {
-                    j.path = j.subsFor
+                    // no video here: name the subtitles after the torrent's video file, in the download folder
+                    j.path = if (j.subsFor.endsWith("/")) File(j.subsFor, File(fs.filePath(j.fileIdx)).name).absolutePath else j.subsFor
                     j.size = j.extras.sumOf { fs.fileSize(it) }
                 } else {
                     j.path = File(j.dir, fs.filePath(j.fileIdx)).absolutePath
@@ -495,6 +496,20 @@ object Downloads {
             } catch (e: Exception) {
             }
         }
+    }
+
+    /** Subtitle files of a torrent whose video was not downloaded here: saved in the download folder, named after the video. */
+    fun addSubsOnlyTorrent(ctx: Context, hash: String, fileIdx: Int, trackers: List<String>, name: String, meta: String): String {
+        val dir = File(ctx.cacheDir, "subdl").also { it.mkdirs() }
+        list().add(
+            Job(
+                "s" + System.nanoTime(), "torrent", "$name (subtitles)", hash.lowercase(), fileIdx, trackers, dir.absolutePath,
+                meta = meta, subsOnly = true, subsFor = folder(ctx).absolutePath + "/"
+            )
+        )
+        save()
+        startService(ctx)
+        return "Getting the subtitle files inside this torrent (small, quick).\nThey are saved in ${folder(ctx).absolutePath}, named after the video.\n\nSee progress in Add-ons → Downloads."
     }
 
     /** Fetch only the subtitle files of an already downloaded torrent video. */
