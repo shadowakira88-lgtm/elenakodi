@@ -18,6 +18,7 @@ import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import java.io.File
@@ -284,11 +285,12 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
     private fun subRows(): List<FocusRow> = (0 until subBox.childCount).mapNotNull { subBox.getChildAt(it) as? FocusRow }
 
-    private fun sub(label: String, active: Boolean = false, run: () -> Unit) {
+    private fun sub(label: CharSequence, active: Boolean = false, run: () -> Unit): TextView {
         val r = FocusRow(act)
         r.id = View.generateViewId()
         r.setPadding(act.dp(16), act.dp(5), act.dp(16), act.dp(5))
-        val t = tv(act, (if (active) "• " else "") + label, menuSp() - 3f, if (active) Col.ACCENT else Col.DIM)
+        val t = tv(act, "", menuSp() - 3f, if (active) Col.ACCENT else Col.DIM)
+        t.text = if (active) android.text.TextUtils.concat("• ", label) else label
         t.maxLines = 1
         t.maxWidth = act.dp(380)
         t.minWidth = act.dp(190)
@@ -301,13 +303,29 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         r.onFocus = { has -> t.setTextColor(if (has || active) Col.ACCENT else Col.DIM) }
         r.onActivate = run
         subBox.addView(r, LinearLayout.LayoutParams(WRAP, WRAP))
+        return t
+    }
+
+    /** "● Folder" — green dot when the paired device answers, grey when it is offline / not checked yet. */
+    private fun peerLabel(name: String, online: Boolean?): CharSequence {
+        val sp = android.text.SpannableString("\u25CF  $name")
+        val c = when (online) {
+            true -> android.graphics.Color.parseColor("#3FD16B")
+            false -> android.graphics.Color.parseColor("#6B7280")
+            null -> android.graphics.Color.parseColor("#4B5563")
+        }
+        sp.setSpan(android.text.style.ForegroundColorSpan(c), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return sp
     }
 
     private fun folderEntries(kind: String) {
+        val peerRows = ArrayList<Triple<TextView, String, String>>()
         for (d in MediaDirs.get(kind)) {
             if (d.startsWith("peer:")) {
                 val label = PeerDirs.label(d)
-                sub(label) { PeerDirs.open(act, d, label, kind == "tv") }
+                val pid = PeerDirs.peerId(d)
+                val t = sub(peerLabel(label, Peers.online[pid])) { PeerDirs.open(act, d, label, kind == "tv") }
+                peerRows.add(Triple(t, pid, label))
             } else {
                 val nm = File(d).name.ifEmpty { d }
                 sub(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) }
@@ -318,6 +336,14 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             for (f in root.folders) sub(f.name) { act.push(savedScreen(act, kind, listOf(f.name))) }
             if (root.items.isNotEmpty()) sub(if (kind == "movies") "Other saved movies" else "Other saved shows") {
                 act.push(savedScreen(act, kind, emptyList()))
+            }
+        }
+        // re-check every time the Movies / TV shows menu is opened
+        if (peerRows.isNotEmpty()) {
+            val myCur = cur
+            Peers.checkOnline(act, peerRows.map { it.second }.distinct()) { id, ok ->
+                if (cur != myCur) return@checkOnline
+                for ((t, pid, name) in peerRows) if (pid == id) t.text = peerLabel(name, ok)
             }
         }
         sub("Browse…") {

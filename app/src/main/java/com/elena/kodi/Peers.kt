@@ -87,8 +87,38 @@ object Peers {
 
     private fun own(): List<Peer> = parseList(Prefs.sp.getString("peers_manual", "[]") ?: "[]", false)
 
+    /** Last result per device of the online check (true = answers now). */
+    val online = ConcurrentHashMap<String, Boolean>()
+
+    fun checkOnline(act: android.app.Activity, ids: List<String>, cb: (String, Boolean) -> Unit) {
+        val ctx = act.applicationContext
+        for (id in ids) pool.execute {
+            val p = try {
+                find(ctx, id)
+            } catch (e: Exception) {
+                null
+            }
+            val ok = p != null && try {
+                base(p, true)
+                true
+            } catch (e: Exception) {
+                false
+            }
+            online[id] = ok
+            act.runOnUiThread { cb(id, ok) }
+        }
+    }
+
     fun all(ctx: Context): List<Peer> {
-        val ex = fromExplorer(ctx)
+        var ex = fromExplorer(ctx)
+        // remember Elena Explorer's list: if it can't be read for a moment, saved folders still work
+        if (ex.isNotEmpty()) {
+            val a = JSONArray()
+            for (p in ex) a.put(JSONObject().put("id", p.id).put("n", p.name).put("t", p.token).put("f", p.fp).put("a", JSONArray(p.addrs)))
+            Prefs.sp.edit().putString("peers_cache", a.toString()).apply()
+        } else if (lastExplorerError != null) {
+            ex = parseList(Prefs.sp.getString("peers_cache", "[]") ?: "[]", true)
+        }
         val mine = own().filter { m -> ex.none { it.id == m.id } }
         return ex + mine
     }
@@ -558,9 +588,10 @@ object PeerDirs {
     fun label(d: String): String {
         val parts = d.removePrefix("peer:").split('|')
         val path = parts.getOrElse(1) { "" }
-        val dev = parts.getOrElse(2) { "Device" }
-        return path.trimEnd('/').substringAfterLast('/').ifEmpty { path } + " · " + dev
+        return path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
     }
+
+    fun peerId(d: String): String = d.removePrefix("peer:").substringBefore('|')
 
     fun open(act: MainActivity, d: String, label: String, tv: Boolean = false) {
         val parts = d.removePrefix("peer:").split('|')
@@ -569,7 +600,12 @@ object PeerDirs {
         var p: Peer? = null
         act.runBusy("Connecting…", { p = Peers.find(act, id) }) {
             val pp = p
-            if (pp == null) act.overlay.showMessage("Device not found", "This device is no longer paired in Elena Explorer.")
+            if (pp == null) act.overlay.showMessage(
+                "Device not found",
+                (Peers.lastExplorerError ?: "This device is not in Elena Explorer's paired list.") +
+                    "\n\nOpen Elena Explorer once (so it is running), check the device is still paired, then try again.",
+                "OK", true
+            )
             else act.push(peerFolderScreen(act, pp, path, label, tv))
         }
     }
