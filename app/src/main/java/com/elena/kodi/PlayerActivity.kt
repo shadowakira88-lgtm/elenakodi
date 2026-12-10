@@ -748,6 +748,7 @@ class PlayerActivity : Activity(), Player.Listener {
         subLabel = "Off"
         lastSubKey = -1
         extSubs = (if (Prefs.subExt) Library.findSubs(cleanUrl(path)) else emptyList()) + savedOnlineSubs(path)
+        loadEmbeddedForVlc(path)
         if (::subTv.isInitialized) setSubText(null)
         if (::titleTv.isInitialized) {
             titleTv.text = intent.getStringExtra("title")?.takeIf { it.isNotEmpty() } ?: titleOf(cleanUrl(path))
@@ -831,6 +832,39 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     private var autoVlcDone = false
+    @Volatile private var embedJob = 0
+
+    /**
+     * The VLC engine (used for HEVC 10-bit etc.) does not draw embedded subtitles on our video surface,
+     * so the text subtitle tracks of an .mkv are read out once (cached) and shown by our own renderer.
+     */
+    private fun loadEmbeddedForVlc(path: String) {
+        val cp = cleanUrl(path)
+        if (!useVlc || !cp.startsWith("/") || !cp.lowercase().endsWith(".mkv")) return
+        val f = File(cp)
+        if (!f.isFile) return
+        val my = ++embedJob
+        toast("Reading embedded subtitles…")
+        Thread {
+            val list = try {
+                MkvSubs.cached(this, f) { my != embedJob || isFinishing }
+            } catch (e: Throwable) {
+                emptyList()
+            }
+            ui.post {
+                if (my != embedJob || curPath()?.let { cleanUrl(it) } != cp) return@post
+                if (list.isEmpty()) return@post
+                extSubs = list.map { (label, file) -> SubSource(label, label.lowercase(), file.absolutePath, null) } + extSubs
+                toast("${list.size} embedded subtitle${if (list.size > 1) "s" else ""} ready — see Subtitles")
+                if (subMode == 0 && Prefs.subAuto && !subChosen) {
+                    val code = Cfg.langCodes.getOrElse(Prefs.subLang) { "" }
+                    val want = if (code.isEmpty()) "" else SubSearch.langName(code).lowercase()
+                    val i = extSubs.indexOfFirst { want.isNotEmpty() && it.lang.contains(want) }
+                    if (i >= 0) selectExternal(i)
+                }
+            }
+        }.start()
+    }
 
     /**
      * Auto engine: as soon as ExoPlayer reports that this phone cannot decode the video (or any of the
@@ -867,7 +901,7 @@ class PlayerActivity : Activity(), Player.Listener {
                 }
             }
         }
-        embSubs = s
+        embSubs = if (useVlc) emptyList() else s
         audios = a
         autoSelectSub()
     }

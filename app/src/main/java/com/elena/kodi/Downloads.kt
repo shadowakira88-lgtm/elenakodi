@@ -27,7 +27,8 @@ object Downloads {
         val trackers: List<String>, val dir: String,
         var state: String = "active", var path: String = "", var size: Long = 0, var done: Long = 0,
         var dmId: Long = -1, var err: String = "",
-        val url: String = "", val hdr: String = "", var hls: Boolean = false, val meta: String = ""
+        val url: String = "", val hdr: String = "", var hls: Boolean = false, val meta: String = "",
+        var extras: List<Int> = emptyList(), val subsOnly: Boolean = false, val subsFor: String = ""
     ) {
         @Volatile var rate = 0
         @Volatile var seeds = 0
@@ -53,7 +54,8 @@ object Downloads {
                         o.getString("id"), o.optString("kind", "torrent"), o.optString("name"), o.optString("hash"),
                         o.optInt("idx", -1), tr, o.optString("dir"), o.optString("state", "active"),
                         o.optString("path"), o.optLong("size"), o.optLong("done"), o.optLong("dm", -1), o.optString("err"),
-                        o.optString("url"), o.optString("hdr"), o.optBoolean("hls"), o.optString("meta")
+                        o.optString("url"), o.optString("hdr"), o.optBoolean("hls"), o.optString("meta"),
+                        o.optString("ex").split(',').mapNotNull { it.toIntOrNull() }, o.optBoolean("so"), o.optString("sf")
                     )
                 )
             }
@@ -72,6 +74,7 @@ object Downloads {
                     .put("tr", JSONArray(j.trackers)).put("dir", j.dir).put("state", j.state).put("path", j.path)
                     .put("size", j.size).put("done", j.done).put("dm", j.dmId).put("err", j.err)
                     .put("url", j.url).put("hdr", j.hdr).put("hls", j.hls).put("meta", j.meta)
+                    .put("ex", j.extras.joinToString(",")).put("so", j.subsOnly).put("sf", j.subsFor)
             )
         }
         Prefs.sp.edit().putString("downloads_v1", a.toString()).apply()
@@ -392,15 +395,31 @@ object Downloads {
         }
         val fs = ti.files()
         for (j in jobs) {
+            if (j.subsOnly && !j.prioSet) {
+                val want = File(j.subsFor).nameWithoutExtension
+                j.fileIdx = (0 until fs.numFiles()).firstOrNull { File(fs.filePath(it)).nameWithoutExtension == want }
+                    ?: if (j.fileIdx in 0 until fs.numFiles()) j.fileIdx else Torrents.bestFile(fs)
+            }
             if (j.fileIdx !in 0 until fs.numFiles()) j.fileIdx = Torrents.bestFile(fs)
             if (j.path.isEmpty() || !j.prioSet) {
-                j.path = File(j.dir, fs.filePath(j.fileIdx)).absolutePath
-                j.size = fs.fileSize(j.fileIdx)
-                j.name = File(fs.filePath(j.fileIdx)).nameWithoutExtension
+                // subtitle files that belong to this video (separate .srt/.ass in the torrent, e.g. a Subs folder)
+                j.extras = subtitleFiles(fs, j.fileIdx)
+                if (j.subsOnly) {
+                    j.path = j.subsFor
+                    j.size = j.extras.sumOf { fs.fileSize(it) }
+                } else {
+                    j.path = File(j.dir, fs.filePath(j.fileIdx)).absolutePath
+                    j.size = fs.fileSize(j.fileIdx)
+                    j.name = File(fs.filePath(j.fileIdx)).nameWithoutExtension
+                }
                 j.prioSet = true
+                if (j.subsOnly && j.extras.isEmpty()) {
+                    j.state = "error"
+                    j.err = "This torrent has no separate subtitle files (subtitles may be embedded in the video)."
+                }
             }
         }
-        val wanted = active.map { it.fileIdx }.toSet()
+        val wanted = active.filter { it.state == "active" }.flatMap { (if (it.subsOnly) emptyList() else listOf(it.fileIdx)) + it.extras }.toSet()
         if (lastWanted[hash] != wanted) {
             if (!streaming) {
                 for (i in 0 until fs.numFiles()) h.filePriority(i, if (i in wanted) Priority.DEFAULT else Priority.IGNORE)
@@ -414,12 +433,15 @@ object Downloads {
             null
         }
         for (j in active) {
-            val d = prog?.getOrNull(j.fileIdx) ?: 0L
+            if (j.state != "active") continue
+            val subsDone = j.extras.all { (prog?.getOrNull(it) ?: 0L) >= fs.fileSize(it) }
+            val d = if (j.subsOnly) j.extras.sumOf { prog?.getOrNull(it) ?: 0L } else prog?.getOrNull(j.fileIdx) ?: 0L
             j.done = d
-            if (j.size > 0 && d >= j.size) {
+            if (j.size > 0 && d >= j.size && subsDone) {
                 j.state = "done"
                 j.rate = 0
-                SubBind.autoFetch(ctx, j)
+                placeSubs(j, fs)
+                if (j.extras.isEmpty() && !j.subsOnly) SubBind.autoFetch(ctx, j)
                 try {
                     android.media.MediaScannerConnection.scanFile(ctx, arrayOf(j.path), null, null)
                 } catch (e: Exception) {
@@ -433,6 +455,60 @@ object Downloads {
             return false
         }
         return true
+    }
+
+    private val SUB_EXT = setOf("srt", "ass", "ssa", "vtt", "sub", "idx")
+
+    /** Subtitle files in the torrent that go with video file [v]. */
+    private fun subtitleFiles(fs: org.libtorrent4j.FileStorage, v: Int): List<Int> {
+        val subs = (0 until fs.numFiles()).filter { fs.filePath(it).substringAfterLast('.', "").lowercase() in SUB_EXT }
+        if (subs.isEmpty()) return emptyList()
+        val videos = (0 until fs.numFiles()).count { fs.filePath(it).substringAfterLast('.', "").lowercase() in Library.VIDEO_EXT }
+        if (videos <= 1) return subs
+        val base = File(fs.filePath(v)).nameWithoutExtension.lowercase()
+        val ep = Regex("s\\d{1,2}e\\d{1,3}", RegexOption.IGNORE_CASE).find(base)?.value?.lowercase()
+        return subs.filter {
+            val p = fs.filePath(it).lowercase()
+            p.contains(base) || (ep != null && p.contains(ep))
+        }
+    }
+
+    /** Puts the torrent's subtitle files next to the video, named after it, so the player finds them. */
+    private fun placeSubs(j: Job, fs: org.libtorrent4j.FileStorage) {
+        val video = File(j.path)
+        val dir = video.parentFile ?: return
+        val used = HashSet<String>()
+        for (e in j.extras) {
+            try {
+                val src = File(j.dir, fs.filePath(e))
+                if (!src.isFile) continue
+                var label = src.nameWithoutExtension.replace(video.nameWithoutExtension, "").trim('.', '_', ' ', '-')
+                if (label.isEmpty()) label = src.parentFile?.name ?: "sub"
+                var dest = File(dir, "${video.nameWithoutExtension}.$label.${src.extension}")
+                var k = 2
+                while ((dest.exists() && dest != src) || !used.add(dest.name)) dest = File(dir, "${video.nameWithoutExtension}.$label.$k.${src.extension}").also { k++ }
+                if (dest == src) continue
+                if (!src.renameTo(dest)) {
+                    src.copyTo(dest, true)
+                    src.delete()
+                }
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    /** Fetch only the subtitle files of an already downloaded torrent video. */
+    fun addSubsOnly(ctx: Context, j: Job): String {
+        val dir = File(ctx.cacheDir, "subdl").also { it.mkdirs() }
+        list().add(
+            Job(
+                "s" + System.nanoTime(), "torrent", j.name + " (subtitles)", j.hash, j.fileIdx, j.trackers, dir.absolutePath,
+                url = j.url, meta = j.meta, subsOnly = true, subsFor = j.path
+            )
+        )
+        save()
+        startService(ctx)
+        return "Getting the subtitle files of this torrent. They are saved next to the video."
     }
 
     private val workers = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -771,7 +847,13 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                         if (j.state == "error" || j.state == "paused" || j.state == "active") l.add("Restart download (from zero)" to {
                             Downloads.restart(act, j); self?.reload()
                         })
-                        if (j.state == "done" && playable) {
+                        if (j.state == "done" && playable && j.kind == "torrent" && !j.subsOnly) {
+                            l.add("Download subtitles only (from this torrent)" to {
+                                act.overlay.showMessage("Subtitles", Downloads.addSubsOnly(act, j))
+                                self?.reload()
+                            })
+                        }
+                        if (j.state == "done" && playable && !j.subsOnly) {
                             l.add("Rename" to {
                                 act.promptText("New name", j.name) { n ->
                                     val e = Downloads.rename(j, n)
