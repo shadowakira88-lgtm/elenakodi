@@ -355,7 +355,7 @@ private fun streamItems(act: MainActivity, type: String, id: String, display: St
                             l.add("Play" to { playStream(act, s, type, id, display) })
                             l.add("Play with VLC (built-in)" to { EngineOnce.set(); playStream(act, s, type, id, display) })
                             val u = s.optString("url", "")
-                            if (isTorrent || u.startsWith("http")) l.add("Download" to { downloadStream(act, s, display, firstLine) })
+                            if (isTorrent || u.startsWith("http")) l.add("Download" to { downloadStream(act, s, display, firstLine, type, id) })
                             l
                         }
                     ) { playStream(act, s, type, id, display) }
@@ -513,7 +513,7 @@ fun streamLangs(e: Entry): Set<String> {
     return out
 }
 
-private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fileName: String) {
+private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fileName: String, type: String = "", id: String = "") {
     val go = {
         val msg = if (s.has("infoHash")) {
             val trackers = ArrayList<String>()
@@ -524,7 +524,7 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
                 }
             }
             val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
-            Downloads.addTorrent(act, fileName.ifEmpty { display }, s.optString("infoHash"), idx, trackers)
+            Downloads.addTorrent(act, fileName.ifEmpty { display }, s.optString("infoHash"), idx, trackers, meta = if (id.isNotEmpty()) "$type|$id" else "")
         } else {
             Downloads.addUrl(act, display, s.optString("url"))
         }

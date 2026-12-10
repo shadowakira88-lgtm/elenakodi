@@ -91,6 +91,8 @@ object Prefs {
     var subExt by BoolPref("subExt", true)
     var subAuto by BoolPref("subAuto", true)
     var subLang by IntPref("subLang", 0)
+    var subAutoDl by BoolPref("subAutoDl", true) // fetch a subtitle when a Stremio download finishes
+    var subBind by BoolPref("subBind", false) // allow "bind subtitle into video" in the player
     var audioLang by IntPref("audioLang", 0)
     var subSize by IntPref("subSize", 22)
     var subColor by IntPref("subColor", 0)

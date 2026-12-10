@@ -666,6 +666,15 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     private fun searchSubsOnline() {
+        // downloaded from Stremio: we know the exact title/episode, same list Stremio shows
+        val cp = curPath()?.let { cleanUrl(it) }
+        val meta = cp?.let { SubBind.metaFor(it) }
+        if (meta != null) {
+            val parts = meta.second.split(':')
+            val t = SubSearch.Title(parts[0], meta.first, titleOf(cp), "")
+            listSubs(t, parts.getOrNull(1)?.toIntOrNull() ?: 0, parts.getOrNull(2)?.toIntOrNull() ?: 0)
+            return
+        }
         val raw = intent.getStringExtra("title")?.takeIf { it.isNotEmpty() } ?: titleOf(curPath() ?: "")
         val g = SubSearch.guess(raw)
         val fromFile = curPath()?.let { SubSearch.guess(titleOf(cleanUrl(it))) }
@@ -1157,6 +1166,11 @@ class PlayerActivity : Activity(), Player.Listener {
         acts.add { searchSubsOnline() }
         labels.add("Load subtitle from file…")
         acts.add { pickSubFile() }
+        val local = curPath()?.let { cleanUrl(it) }?.takeIf { it.startsWith("/") }
+        if (Prefs.subBind && local != null && subMode == 1 && cues.isNotEmpty()) {
+            labels.add("Bind this subtitle into the video…")
+            acts.add { bindSubtitle(File(local)) }
+        }
         labels.add("Subtitle settings…")
         acts.add { showSubSettings() }
         var sel = 1
@@ -1176,12 +1190,50 @@ class PlayerActivity : Activity(), Player.Listener {
                 choiceItem("Background", Cfg.subBgs, { Prefs.subBg }, { Prefs.subBg = it }),
                 toggleItem("Outline / shadow", { Prefs.subOutline }, { Prefs.subOutline = it }),
                 numberItem("Position from bottom", 0, 40, 2, "%", { Prefs.subPos }, { Prefs.subPos = it }),
+                toggleItem("Auto-download subtitle for Stremio downloads", { Prefs.subAutoDl }, { Prefs.subAutoDl = it }),
+                toggleItem("Allow binding subtitle into video file", { Prefs.subBind }, { Prefs.subBind = it }),
                 choiceItem("Encoding (external file)", Cfg.encLabels, { Prefs.subEnc }, {
                     Prefs.subEnc = it
                     if (subMode == 1) selectExternal(extIndex)
                 })
             )
         ) { applySubStyle() }
+    }
+
+    /** Makes "<name>.sub.mkv" with the current subtitle (and its delay) as a track; optionally replaces the original. */
+    private fun bindSubtitle(video: File) {
+        overlay.showChoice(
+            "Bind \"$subLabel\" into this video?",
+            listOf("Yes — subtitle is in sync", "Cancel"), 1
+        ) { c ->
+            if (c != 0) return@showChoice
+            val srt = File(cacheDir, "bind.srt")
+            SubBind.writeSrt(cues, delayMs, srt)
+            player?.pause()
+            var status: ((String) -> Unit)? = null
+            val cancel = SubBind.bind(this, video, srt, { pct -> status?.invoke("Copying video with subtitle… $pct%") }) { out, err ->
+                overlay.dismiss()
+                if (out == null) {
+                    overlay.showMessage("Bind subtitle", err ?: "Failed", "OK", true)
+                } else {
+                    overlay.showChoice(
+                        "Done: ${out.name}",
+                        listOf("Keep both files", "Replace the original video"), 0
+                    ) { r ->
+                        if (r == 1) {
+                            val target = File(video.parentFile, video.nameWithoutExtension + ".mkv")
+                            if (video.delete()) {
+                                if (target.exists() && target != video) target.delete()
+                                out.renameTo(target)
+                                toast("Replaced: ${target.name}")
+                            } else toast("Could not delete the original")
+                        } else toast("Saved: ${out.name}")
+                    }
+                }
+            }
+            status = overlay.showMessage("Bind subtitle", "Copying video with subtitle… 0%\n(no re-encoding, same quality)", null)
+            overlay.setOnCancel { cancel() }
+        }
     }
 
     private fun pickSubFile() {

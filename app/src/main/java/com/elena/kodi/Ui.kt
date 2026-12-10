@@ -344,6 +344,11 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
 
     private var cancelCb: (() -> Unit)? = null
 
+    /** Called when the open dialog is closed with Back (e.g. to cancel a running job). */
+    fun setOnCancel(cb: (() -> Unit)?) {
+        cancelCb = cb
+    }
+
     fun dismiss() {
         root?.let { host.removeView(it) }
         root = null

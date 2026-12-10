@@ -27,7 +27,7 @@ object Downloads {
         val trackers: List<String>, val dir: String,
         var state: String = "active", var path: String = "", var size: Long = 0, var done: Long = 0,
         var dmId: Long = -1, var err: String = "",
-        val url: String = "", val hdr: String = "", var hls: Boolean = false
+        val url: String = "", val hdr: String = "", var hls: Boolean = false, val meta: String = ""
     ) {
         @Volatile var rate = 0
         @Volatile var seeds = 0
@@ -53,7 +53,7 @@ object Downloads {
                         o.getString("id"), o.optString("kind", "torrent"), o.optString("name"), o.optString("hash"),
                         o.optInt("idx", -1), tr, o.optString("dir"), o.optString("state", "active"),
                         o.optString("path"), o.optLong("size"), o.optLong("done"), o.optLong("dm", -1), o.optString("err"),
-                        o.optString("url"), o.optString("hdr"), o.optBoolean("hls")
+                        o.optString("url"), o.optString("hdr"), o.optBoolean("hls"), o.optString("meta")
                     )
                 )
             }
@@ -71,7 +71,7 @@ object Downloads {
                 JSONObject().put("id", j.id).put("kind", j.kind).put("name", j.name).put("hash", j.hash).put("idx", j.fileIdx)
                     .put("tr", JSONArray(j.trackers)).put("dir", j.dir).put("state", j.state).put("path", j.path)
                     .put("size", j.size).put("done", j.done).put("dm", j.dmId).put("err", j.err)
-                    .put("url", j.url).put("hdr", j.hdr).put("hls", j.hls)
+                    .put("url", j.url).put("hdr", j.hdr).put("hls", j.hls).put("meta", j.meta)
             )
         }
         Prefs.sp.edit().putString("downloads_v1", a.toString()).apply()
@@ -99,7 +99,7 @@ object Downloads {
     fun isDownloading(hash: String): Boolean =
         list().any { it.kind == "torrent" && it.hash.equals(hash, true) && (it.state == "active" || it.state == "paused") }
 
-    fun addTorrent(ctx: Context, name: String, hash: String, fileIdx: Int, trackers: List<String>, magnet: String = ""): String {
+    fun addTorrent(ctx: Context, name: String, hash: String, fileIdx: Int, trackers: List<String>, magnet: String = "", meta: String = ""): String {
         val h = hash.lowercase()
         val ex = list().firstOrNull { it.kind == "torrent" && it.hash == h && it.fileIdx == fileIdx }
         if (ex != null && ex.state != "error") {
@@ -110,7 +110,7 @@ object Downloads {
         }
         ex?.let { list().remove(it) }
         val dir = folder(ctx)
-        list().add(Job("t" + System.nanoTime(), "torrent", name, h, fileIdx, trackers, dir.absolutePath, url = magnet))
+        list().add(Job("t" + System.nanoTime(), "torrent", name, h, fileIdx, trackers, dir.absolutePath, url = magnet, meta = meta))
         save()
         startService(ctx)
         return "Downloading in the background to:\n${dir.absolutePath}\n\nSee progress in Add-ons → Downloads or the notification."
@@ -419,6 +419,7 @@ object Downloads {
             if (j.size > 0 && d >= j.size) {
                 j.state = "done"
                 j.rate = 0
+                SubBind.autoFetch(ctx, j)
                 try {
                     android.media.MediaScannerConnection.scanFile(ctx, arrayOf(j.path), null, null)
                 } catch (e: Exception) {
