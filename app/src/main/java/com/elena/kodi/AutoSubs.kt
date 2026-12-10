@@ -1,0 +1,354 @@
+package com.elena.kodi
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.os.Build
+import android.os.IBinder
+import java.io.File
+import java.nio.ByteOrder
+
+/** whisper.cpp (on-device speech recognition). */
+object Whisper {
+    private var loaded: Boolean? = null
+
+    fun available(): Boolean {
+        loaded?.let { return it }
+        loaded = try {
+            System.loadLibrary("elenawhisper")
+            true
+        } catch (e: Throwable) {
+            false
+        }
+        return loaded!!
+    }
+
+    @JvmStatic external fun nInit(path: String): Long
+    @JvmStatic external fun nFree(ctx: Long)
+    @JvmStatic external fun nTranscribe(ctx: Long, pcm: FloatArray, lang: String, translate: Boolean, threads: Int): ByteArray
+}
+
+/**
+ * "Generate subtitles from audio": decodes the audio track, cuts it into 30 s pieces at 16 kHz mono and
+ * lets Whisper write the text. The .srt grows while it runs, so the player can show it as it comes.
+ */
+object AutoSubs {
+    class Model(val id: String, val label: String, val file: String, val mb: Int)
+
+    val MODELS = listOf(
+        Model("tiny", "Fast (tiny, 31 MB) — OK for clear speech", "ggml-tiny-q5_1.bin", 31),
+        Model("base", "Better (base, 57 MB) — recommended", "ggml-base-q5_1.bin", 57),
+        Model("small", "Best (small, 181 MB) — slow on phones", "ggml-small-q5_1.bin", 181)
+    )
+
+    /** code for Whisper → label */
+    val LANGS = listOf(
+        "auto" to "Auto-detect language", "en" to "English", "ms" to "Malay", "id" to "Indonesian", "zh" to "Chinese",
+        "ja" to "Japanese", "ko" to "Korean", "hi" to "Hindi", "th" to "Thai", "ar" to "Arabic", "es" to "Spanish",
+        "fr" to "French", "de" to "German", "ru" to "Russian", "pt" to "Portuguese", "it" to "Italian", "tr" to "Turkish",
+        "vi" to "Vietnamese", "ta" to "Tamil"
+    )
+
+    class Job(val src: String, val out: File, val lang: String, val translate: Boolean, val model: Model) {
+        @Volatile var pct = 0
+        @Volatile var status = "Starting…"
+        @Volatile var done = false
+        @Volatile var error: String? = null
+        @Volatile var cancel = false
+        @Volatile var lines = 0
+        @Volatile var processedMs = 0L
+    }
+
+    @Volatile var job: Job? = null
+
+    fun modelFile(ctx: Context, m: Model) = File(File(ctx.filesDir, "whisper").also { it.mkdirs() }, m.file)
+
+    fun hasModel(ctx: Context, m: Model): Boolean = modelFile(ctx, m).let { it.isFile && it.length() > m.mb * 900_000L }
+
+    /** Downloads a model from Hugging Face (ggml-org/whisper.cpp). */
+    fun downloadModel(ctx: Context, m: Model, progress: (Int) -> Unit, cancelled: () -> Boolean): String? {
+        val f = modelFile(ctx, m)
+        val tmp = File(f.absolutePath + ".part")
+        return try {
+            val req = okhttp3.Request.Builder().url("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${m.file}").build()
+            Http.client.newBuilder().readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return "Download failed (HTTP ${r.code})"
+                val total = r.body!!.contentLength()
+                var got = 0L
+                r.body!!.byteStream().use { i ->
+                    tmp.outputStream().use { o ->
+                        val buf = ByteArray(256 * 1024)
+                        while (true) {
+                            if (cancelled()) return "Cancelled"
+                            val n = i.read(buf)
+                            if (n < 0) break
+                            o.write(buf, 0, n)
+                            got += n
+                            if (total > 0) progress((got * 100 / total).toInt())
+                        }
+                    }
+                }
+            }
+            if (!tmp.renameTo(f)) "Could not save the model" else null
+        } catch (e: Exception) {
+            tmp.delete()
+            "Download failed: ${e.message}"
+        }
+    }
+
+    fun start(ctx: Context, j: Job) {
+        job = j
+        val i = Intent(ctx, AutoSubsService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+    }
+
+    private fun ts(ms: Long): String =
+        String.format("%02d:%02d:%02d,%03d", ms / 3600000, (ms / 60000) % 60, (ms / 1000) % 60, ms % 1000)
+
+    /** Whisper often "hears" these in music or silence. */
+    private val JUNK = Regex(
+        "^[\\s.…♪♫*\\-]*$|^\\(.*\\)$|^\\[.*\\]$|thank(s| you) for watching|subscribe|subtitles by|amara\\.org",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun run(ctx: Context, j: Job) {
+        if (!Whisper.available()) {
+            j.error = "Speech engine is missing in this build."
+            return
+        }
+        val model = Whisper.nInit(modelFile(ctx, j.model).absolutePath)
+        if (model == 0L) {
+            j.error = "Could not load the speech model (try downloading it again)."
+            modelFile(ctx, j.model).delete()
+            return
+        }
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val srt = StringBuilder()
+        var n = 0
+        var lastText = ""
+        try {
+            j.out.parentFile?.mkdirs()
+            decode(j, { chunk, startMs ->
+                if (j.cancel) return@decode false
+                // skip near-silent pieces (Whisper invents text there)
+                var e = 0.0
+                for (v in chunk) e += v * v
+                val rms = Math.sqrt(e / chunk.size.coerceAtLeast(1))
+                if (rms > 0.004) {
+                    val txt = String(Whisper.nTranscribe(model, chunk, j.lang, j.translate, threads), Charsets.UTF_8)
+                    for (line in txt.lines()) {
+                        if (line.isEmpty() || line.startsWith("#lang")) continue
+                        val p = line.split('\t')
+                        if (p.size < 3) continue
+                        val t0 = (p[0].toLongOrNull() ?: continue) + startMs
+                        val t1 = ((p[1].toLongOrNull() ?: continue) + startMs).coerceAtLeast(t0 + 500)
+                        val text = p[2].trim()
+                        if (text.isEmpty() || JUNK.containsMatchIn(text) || text == lastText) continue
+                        lastText = text
+                        n++
+                        srt.append(n).append('\n').append(ts(t0)).append(" --> ").append(ts(t1)).append('\n').append(text).append("\n\n")
+                    }
+                    j.out.writeText(srt.toString())
+                    j.lines = n
+                }
+                j.processedMs = startMs + chunk.size / 16L
+                true
+            })
+            if (j.cancel) j.error = "Cancelled"
+        } catch (e: Throwable) {
+            j.error = e.message ?: e.toString()
+        } finally {
+            Whisper.nFree(model)
+        }
+    }
+
+    /** Audio → 16 kHz mono float pieces of 30 s. */
+    private fun decode(j: Job, onChunk: (FloatArray, Long) -> Boolean) {
+        val ex = MediaExtractor()
+        val src = j.src
+        if (src.startsWith("/")) ex.setDataSource(src)
+        else {
+            val url = src.substringBefore('|')
+            val hdr = HashMap<String, String>()
+            if (src.contains('|')) for (kv in src.substringAfter('|').split('&')) {
+                val k = kv.substringBefore('=', "")
+                if (k.isNotEmpty()) hdr[k] = java.net.URLDecoder.decode(kv.substringAfter('=', ""), "UTF-8")
+            }
+            ex.setDataSource(url, hdr)
+        }
+        var track = -1
+        var fmt: MediaFormat? = null
+        for (i in 0 until ex.trackCount) {
+            val f = ex.getTrackFormat(i)
+            if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
+                track = i
+                fmt = f
+                break
+            }
+        }
+        if (track < 0 || fmt == null) throw Exception("This video has no audio track.")
+        val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+        ex.selectTrack(track)
+        val mime = fmt.getString(MediaFormat.KEY_MIME)!!
+        val codec = try {
+            MediaCodec.createDecoderByType(mime).also { it.configure(fmt, null, null, 0) }
+        } catch (e: Exception) {
+            throw Exception("This phone cannot decode this audio ($mime). Try another video version.")
+        }
+        codec.start()
+        val chunkLen = 30 * 16000
+        var chunk = FloatArray(chunkLen)
+        var filled = 0
+        var chunkStart = 0L
+        var outSamples = 0L
+        var rate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 48000
+        var ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
+        var isFloat = false
+        var acc = 0.0
+        var accN = 0
+        var phase = 0.0
+        val info = MediaCodec.BufferInfo()
+        var inEos = false
+        var stop = false
+        try {
+            while (!stop) {
+                if (!inEos) {
+                    val ii = codec.dequeueInputBuffer(10_000)
+                    if (ii >= 0) {
+                        val b = codec.getInputBuffer(ii)!!
+                        val n = ex.readSampleData(b, 0)
+                        if (n < 0) {
+                            codec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inEos = true
+                        } else {
+                            codec.queueInputBuffer(ii, 0, n, ex.sampleTime, 0)
+                            ex.advance()
+                        }
+                    }
+                }
+                val oi = codec.dequeueOutputBuffer(info, 10_000)
+                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val of = codec.outputFormat
+                    rate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    isFloat = Build.VERSION.SDK_INT >= 24 && of.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+                        of.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                } else if (oi >= 0) {
+                    val b = codec.getOutputBuffer(oi)!!.order(ByteOrder.nativeOrder())
+                    b.position(info.offset)
+                    b.limit(info.offset + info.size)
+                    val step = rate / 16000.0
+                    val frames = if (isFloat) info.size / 4 / ch else info.size / 2 / ch
+                    val fb = if (isFloat) b.asFloatBuffer() else null
+                    val sb = if (!isFloat) b.asShortBuffer() else null
+                    for (f in 0 until frames) {
+                        var s = 0f
+                        for (c in 0 until ch) s += if (fb != null) fb.get() else sb!!.get() / 32768f
+                        acc += s / ch
+                        accN++
+                        phase += 1.0
+                        if (phase >= step) {
+                            phase -= step
+                            chunk[filled++] = (acc / accN).toFloat()
+                            acc = 0.0
+                            accN = 0
+                            outSamples++
+                            if (filled == chunkLen) {
+                                if (!onChunk(chunk, chunkStart)) {
+                                    stop = true
+                                    break
+                                }
+                                chunkStart = outSamples * 1000 / 16000
+                                chunk = FloatArray(chunkLen)
+                                filled = 0
+                                if (durUs > 0) j.pct = (chunkStart * 1000 * 100 / durUs).toInt().coerceIn(0, 99)
+                            }
+                        }
+                    }
+                    codec.releaseOutputBuffer(oi, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                }
+            }
+            if (!stop && filled > 16000) onChunk(chunk.copyOf(filled), chunkStart)
+        } finally {
+            try {
+                codec.stop()
+                codec.release()
+            } catch (e: Exception) {
+            }
+            ex.release()
+        }
+    }
+}
+
+class AutoSubsService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun note(text: String, pct: Int, ongoing: Boolean): Notification {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel("autosubs") == null) {
+            nm.createNotificationChannel(NotificationChannel("autosubs", "Auto subtitles", NotificationManager.IMPORTANCE_LOW))
+        }
+        val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "autosubs") else @Suppress("DEPRECATION") Notification.Builder(this)
+        b.setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("ElenaKodi: making subtitles").setContentText(text)
+            .setOngoing(ongoing).setOnlyAlertOnce(true).setContentIntent(open)
+        if (ongoing) b.setProgress(100, pct.coerceIn(0, 100), pct <= 0)
+        return b.build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val j = AutoSubs.job
+        val n = note("Starting…", 0, true)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(78, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(78, n)
+        if (j == null || j.done) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val ticker = Thread {
+            while (!j.done) {
+                nm.notify(78, note("${j.pct}% · ${j.lines} lines · ${j.out.name}", j.pct, true))
+                try {
+                    Thread.sleep(2000)
+                } catch (e: InterruptedException) {
+                    break
+                }
+            }
+        }
+        ticker.start()
+        Thread {
+            val wl = (getSystemService(POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "elenakodi:subs")
+            try {
+                wl.acquire(4 * 60 * 60 * 1000L)
+            } catch (e: Exception) {
+            }
+            try {
+                AutoSubs.run(this, j)
+            } finally {
+                if (j.error == null) j.pct = 100
+                j.done = true
+                try {
+                    if (wl.isHeld) wl.release()
+                } catch (e: Exception) {
+                }
+                ticker.interrupt()
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+                nm.notify(79, note(j.error?.let { "Failed: $it" } ?: "Done: ${j.lines} lines · ${j.out.name}", 100, false))
+                if (j.error != null) ErrLog.append(this, "[autosubs] ${j.error}")
+                stopSelf()
+            }
+        }.start()
+        return START_NOT_STICKY
+    }
+}

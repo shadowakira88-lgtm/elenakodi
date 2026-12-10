@@ -1209,6 +1209,9 @@ class PlayerActivity : Activity(), Player.Listener {
         acts.add { searchSubsOnline() }
         labels.add("Load subtitle from file…")
         acts.add { browseSubFiles(null) }
+        val aj = AutoSubs.job
+        labels.add(if (aj != null && !aj.done) "AI subtitles: ${aj.pct}% (${aj.lines} lines) — stop?" else "Generate subtitles from audio (AI)…")
+        acts.add { autoSubsMenu() }
         val local = curPath()?.let { cleanUrl(it) }?.takeIf { it.startsWith("/") }
         if (Prefs.subBind && local != null && subMode == 1 && cues.isNotEmpty()) {
             labels.add("Bind this subtitle into the video…")
@@ -1307,6 +1310,102 @@ class PlayerActivity : Activity(), Player.Listener {
             }
             status = overlay.showMessage("Bind subtitle", "Starting…\n(no re-encoding, same quality)", null)
             overlay.setOnCancel { cancel() }
+        }
+    }
+
+    // ------------------------------------------------------------ AI subtitles (Whisper, on the phone)
+
+    private var aiOut: File? = null
+
+    private fun autoSubsMenu() {
+        val running = AutoSubs.job
+        if (running != null && !running.done) {
+            overlay.showChoice(
+                "Making subtitles: ${running.pct}% · ${running.lines} lines",
+                listOf("Keep going", "Stop"), 0
+            ) { if (it == 1) running.cancel = true }
+            return
+        }
+        val path = curPath() ?: return
+        if (!Whisper.available()) {
+            overlay.showMessage("AI subtitles", "The speech engine is not in this build.", "OK", true)
+            return
+        }
+        val langLabels = AutoSubs.LANGS.map { "Spoken: ${it.second}" } + "Any language → English (translate)"
+        overlay.showChoice("Language spoken in the video", langLabels, 0) { li ->
+            val translate = li >= AutoSubs.LANGS.size
+            val lang = if (translate) "auto" else AutoSubs.LANGS[li].first
+            val mLabels = AutoSubs.MODELS.map { m -> m.label + if (AutoSubs.hasModel(this, m)) "  ✔ downloaded" else "" }
+            overlay.showChoice("Quality / speed", mLabels, 1) { mi ->
+                val m = AutoSubs.MODELS[mi]
+                if (AutoSubs.hasModel(this, m)) startAutoSubs(path, lang, translate, m)
+                else {
+                    val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val st = overlay.showMessage("AI subtitles", "Downloading speech model (${m.mb} MB, only once)… 0%", null)
+                    overlay.setOnCancel { stop.set(true) }
+                    Thread {
+                        val err = AutoSubs.downloadModel(this, m, { p -> ui.post { st("Downloading speech model (${m.mb} MB, only once)… $p%") } }, { stop.get() })
+                        ui.post {
+                            overlay.setOnCancel(null)
+                            overlay.dismiss()
+                            if (err != null) overlay.showMessage("AI subtitles", err, "OK", true)
+                            else startAutoSubs(path, lang, translate, m)
+                        }
+                    }.start()
+                }
+            }
+        }
+    }
+
+    private fun startAutoSubs(path: String, lang: String, translate: Boolean, m: AutoSubs.Model) {
+        val cp = cleanUrl(path)
+        val tag = if (translate) "ai-en" else "ai-$lang"
+        val out = if (cp.startsWith("/")) File(File(cp).parentFile, File(cp).nameWithoutExtension + ".$tag.srt")
+        else {
+            val base = (intent.getStringExtra("title") ?: "subtitle").replace(Regex("[^A-Za-z0-9._ -]"), "_")
+            File(File(getExternalFilesDir(null) ?: filesDir, "subs").also { it.mkdirs() }, "$base.$tag.srt")
+        }
+        val j = AutoSubs.Job(if (cp.startsWith("/")) cp else path, out, lang, translate, m)
+        AutoSubs.start(this, j)
+        aiOut = out
+        overlay.showMessage(
+            "AI subtitles started",
+            "The phone is listening to the audio and writing subtitles (${m.label.substringBefore(" —")}).\n\n" +
+                "Keep watching: they appear automatically as soon as the first part is ready, and fill in as it goes. " +
+                "It keeps running in the background (see the notification).\n\nSaved as: ${out.name}"
+        )
+        ui.postDelayed(aiTick, 5000)
+    }
+
+    /** While AI subtitles are being written: add them to the list, select them, and reload as the file grows. */
+    private val aiTick = object : Runnable {
+        override fun run() {
+            val j = AutoSubs.job ?: return
+            val out = aiOut ?: return
+            if (isFinishing) return
+            if (j.lines > 0) {
+                var i = extSubs.indexOfFirst { it.path == out.absolutePath }
+                if (i < 0) {
+                    extSubs = extSubs + SubSource("AI: " + (if (j.translate) "English (translated)" else AutoSubs.LANGS.firstOrNull { it.first == j.lang }?.second ?: j.lang),
+                        "ai", out.absolutePath, null)
+                    i = extSubs.size - 1
+                    if (subMode == 0) selectExternal(i)
+                } else if (subMode == 1 && extIndex == i) {
+                    val enc = Cfg.encNames[Prefs.subEnc.coerceIn(0, Cfg.encNames.size - 1)]
+                    Thread {
+                        val c = try {
+                            Subs.parse(out.readBytes(), out.name, enc)
+                        } catch (e: Exception) {
+                            emptyList()
+                        }
+                        ui.post { if (subMode == 1 && extIndex == i && c.size >= cues.size) cues = c }
+                    }.start()
+                }
+            }
+            if (j.done) {
+                if (j.error != null && j.error != "Cancelled") toast("AI subtitles failed: ${j.error}")
+                else if (j.error == null) toast("AI subtitles finished: ${j.lines} lines")
+            } else ui.postDelayed(this, 10_000)
         }
     }
 
