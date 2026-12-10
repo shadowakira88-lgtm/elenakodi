@@ -391,7 +391,7 @@ fun playPeerFile(act: MainActivity, p: Peer, path: String, siblings: List<PeerEn
     }
 }
 
-fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String): ListScreen {
+fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, tv: Boolean = false): ListScreen {
     var self: AsyncList? = null
     val s = AsyncList(act, title) {
         val out = ArrayList<Entry>()
@@ -407,8 +407,9 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String): 
                 for (e in items) {
                     if (e.dir) {
                         if (e.name.startsWith(".")) continue
-                        out.add(Entry(e.name, "Folder", save = SItem(e.name, "peerdir", "${p.id}|${e.path}")) {
-                            act.push(peerFolderScreen(act, p, e.path, e.name))
+                        // posters / fan art looked up online by folder name (a show, or a movie folder)
+                        out.add(Entry(e.name, "Folder", ref = MetaRef(e.name, tv, null, true, null), save = SItem(e.name, "peerdir", "${p.id}|${e.path}")) {
+                            act.push(peerFolderScreen(act, p, e.path, e.name, tv))
                         })
                     } else if (isVid(e.name)) {
                         out.add(
@@ -416,6 +417,7 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String): 
                                 title = e.name.substringBeforeLast('.'),
                                 sub = e.name,
                                 right = Downloads.gb(e.size),
+                                ref = MetaRef(e.name.substringBeforeLast('.'), tv, null, false, e.name),
                                 save = SItem(e.name.substringBeforeLast('.'), "peerfile", "${p.id}|${e.path}"),
                                 menu = {
                                     listOf(
@@ -468,6 +470,7 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String): 
     }
     self = s
     if (path != null) s.saveHere = SItem(title, "peerdir", "${p.id}|$path")
+    s.enableDetail()
     return s
 }
 
@@ -559,7 +562,7 @@ object PeerDirs {
         return path.trimEnd('/').substringAfterLast('/').ifEmpty { path } + " · " + dev
     }
 
-    fun open(act: MainActivity, d: String, label: String) {
+    fun open(act: MainActivity, d: String, label: String, tv: Boolean = false) {
         val parts = d.removePrefix("peer:").split('|')
         val id = parts.getOrElse(0) { "" }
         val path = parts.getOrElse(1) { "" }
@@ -567,7 +570,7 @@ object PeerDirs {
         act.runBusy("Connecting…", { p = Peers.find(act, id) }) {
             val pp = p
             if (pp == null) act.overlay.showMessage("Device not found", "This device is no longer paired in Elena Explorer.")
-            else act.push(peerFolderScreen(act, pp, path, label))
+            else act.push(peerFolderScreen(act, pp, path, label, tv))
         }
     }
 

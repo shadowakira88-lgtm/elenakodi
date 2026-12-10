@@ -307,7 +307,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         for (d in MediaDirs.get(kind)) {
             if (d.startsWith("peer:")) {
                 val label = PeerDirs.label(d)
-                sub(label) { PeerDirs.open(act, d, label) }
+                sub(label) { PeerDirs.open(act, d, label, kind == "tv") }
             } else {
                 val nm = File(d).name.ifEmpty { d }
                 sub(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) }
