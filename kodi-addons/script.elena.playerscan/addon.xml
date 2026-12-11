@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="script.elena.playerscan" name="Elena Player Scanner" version="1.0.0" provider-name="Elena">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0"/>
+    </requires>
+    <extension point="xbmc.python.script" library="default.py">
+        <provides>executable</provides>
+    </extension>
+    <extension point="xbmc.service" library="service.py"/>
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en_GB">Shows which decoder and player Kodi uses for a video</summary>
+        <description lang="en_GB">Records the video/audio decoder, hardware decoding, pixel format, resolution, frame rate and CPU use for every video Kodi plays, plus the matching lines of kodi.log. "Send log to Elena" saves the report and opens ElenaKodi to share it.</description>
+        <platform>all</platform>
+        <license>MIT</license>
+        <assets>
+            <icon>icon.png</icon>
+        </assets>
+    </extension>
+</addon>

@@ -68,6 +68,12 @@ class MainActivity : Activity() {
     }
 
     private fun handleOpen(i: Intent?) {
+        if (i?.action == "com.elena.kodi.SEND_KODI_REPORT") {
+            // from the Kodi add-on "Elena Player Scanner"
+            i.action = Intent.ACTION_MAIN
+            ui.postDelayed({ ErrLog.share(this) }, 400)
+            return
+        }
         val d = i?.data
         if (i?.action == Intent.ACTION_VIEW && d != null) {
             val isTorrent = i.type == "application/x-bittorrent" || (d.lastPathSegment ?: "").lowercase().endsWith(".torrent") ||

@@ -42,7 +42,15 @@ object ErrLog {
     fun share(act: Activity) {
         Thread {
             val ver = try { act.packageManager.getPackageInfo(act.packageName, 0).versionName } catch (e: Exception) { "?" }
-            val full = "ElenaKodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n" + tail(act) +
+            // report from the Kodi add-on "Elena Player Scanner" (if it was made in the last day)
+            val kodi = try {
+                val f = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ElenaKodi-KodiReport.txt")
+                if (f.isFile && System.currentTimeMillis() - f.lastModified() < 24L * 3600 * 1000) f.readText().take(60_000) else ""
+            } catch (e: Exception) {
+                ""
+            }
+            val full = (if (kodi.isNotEmpty()) "===== KODI (Elena Player Scanner) =====\n$kodi\n\n===== ELENAKODI =====\n" else "") +
+                "ElenaKodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n" + tail(act) +
                 "\n\n===== system log (this app) =====\n" + logcat()
             try {
                 val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)

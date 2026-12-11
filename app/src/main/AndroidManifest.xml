@@ -53,6 +53,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- "Send log to Elena" in the Kodi add-on Elena Player Scanner -->
+            <intent-filter>
+                <action android:name="com.elena.kodi.SEND_KODI_REPORT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- open .torrent files downloaded from websites -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
