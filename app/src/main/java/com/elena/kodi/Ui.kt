@@ -135,8 +135,9 @@ open class FocusRow(c: Context) : LinearLayout(c) {
 
 /** ListView ala Kodi: pilihan terserlah dengan warna biru. */
 class KodiList(c: Context) : ListView(c) {
-    // One tap opens the row. (After using the keypad the list is out of touch mode, and ListView
-    // then spends the first tap only on moving the highlight.)
+    // Touch: first tap only highlights the row (the info panel shows its details), a second tap on
+    // the same row opens it. Keypad: the highlighted row is "armed" too, so one tap opens it.
+    private var armed = -1
     private val taps = android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapUp(e: MotionEvent): Boolean = true
     })
@@ -150,9 +151,14 @@ class KodiList(c: Context) : ListView(c) {
         cancel.recycle()
         val p = pointToPosition(ev.x.toInt(), ev.y.toInt())
         if (p >= 0 && adapter != null && adapter.isEnabled(p)) {
-            setSelection(p)
-            val v = getChildAt(p - firstVisiblePosition)
-            performItemClick(v, p, getItemIdAtPosition(p))
+            if (p == armed) {
+                val v = getChildAt(p - firstVisiblePosition)
+                performItemClick(v, p, getItemIdAtPosition(p))
+            } else {
+                armed = p
+                requestFocus()
+                setSelection(p)
+            }
         }
         return true
     }
@@ -162,12 +168,23 @@ class KodiList(c: Context) : ListView(c) {
         dividerHeight = 0
         selector = focusBg(c)
         isFocusable = true
+        isFocusableInTouchMode = true
         cacheColorHint = 0
         overScrollMode = OVER_SCROLL_NEVER
         isVerticalScrollBarEnabled = false
     }
 
+    override fun setAdapter(adapter: android.widget.ListAdapter?) {
+        armed = -1
+        super.setAdapter(adapter)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BUTTON_A) {
+            val r = super.onKeyDown(keyCode, event)
+            armed = selectedItemPosition
+            return r
+        }
         if (keyCode == KeyEvent.KEYCODE_BUTTON_A && (event?.repeatCount ?: 0) == 0) {
             val p = selectedItemPosition
             val v = selectedView
