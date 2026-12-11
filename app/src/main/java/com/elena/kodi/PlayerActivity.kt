@@ -1040,6 +1040,26 @@ class PlayerActivity : Activity(), Player.Listener {
         else -> !intent.getBooleanExtra("vlcsw", false)
     }
 
+    /** Opens the same video again in a fresh VLC engine (decoder settings are fixed when it starts). */
+    private fun restartVlc() {
+        if (switchingEngine || isFinishing) return
+        switchingEngine = true
+        val pos = player?.currentPosition ?: 0L
+        val subs = ArrayList<String>()
+        for (s in extSubs) s.path?.let { subs.add(it) }
+        subs.addAll(intent.getStringArrayListExtra("subs") ?: arrayListOf())
+        saveHistory()
+        val i = Intent(this, PlayerActivity::class.java)
+        i.putStringArrayListExtra("paths", ArrayList(paths))
+        i.putExtra("index", player?.currentMediaItemIndex ?: 0)
+        i.putExtra("title", intent.getStringExtra("title") ?: "")
+        i.putStringArrayListExtra("subs", ArrayList(subs.distinct()))
+        i.putExtra("vlc", true)
+        i.putExtra("pos", pos)
+        startActivity(i)
+        finish()
+    }
+
     private fun openInVlc(software: Boolean = false) {
         // the error handler and the track check can both ask: only switch once (else two players stay open)
         if (switchingEngine || isFinishing) return
@@ -1671,8 +1691,8 @@ class PlayerActivity : Activity(), Player.Listener {
                     val v = player as? VlcEngine ?: return@actionItem
                     val hw = !v.hwDecode
                     Prefs.vlcDec = if (hw) 1 else 2
-                    v.setDecoder(hw)
                     toast(if (hw) "VLC: hardware decoding" else "VLC: software decoding (fixes grey blocks, uses more battery)")
+                    restartVlc()
                 }) else emptyArray()),
                 actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },
                 actionItem("Video info…") { overlay.dismiss(); showInfo() },

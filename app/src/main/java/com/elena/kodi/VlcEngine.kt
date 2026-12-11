@@ -41,25 +41,26 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
         ctx.applicationContext,
         arrayListOf(
             "--network-caching=4000", "--file-caching=2000", "--audio-time-stretch", "--avcodec-skiploopfilter=1",
+            "--avcodec-threads=0",
             // subtitles are drawn by the app (one at a time): VLC must not show its own or pick up .srt files
             "--no-sub-autodetect-file",
             // frames decoded in software are written as RGBA: the YUV (YV12) default shows up as a flat
             // colour on some MediaTek GPUs when it goes through our GL/VR surface
             "--android-display-chroma=RV32"
-        )
+        ).also {
+            // Software decoding (e.g. 10-bit x265 that the phone's chip can't do): let the GPU turn the
+            // decoded YUV into the picture, like Kodi does, instead of converting every frame on the CPU.
+            if (!hw) it.add("--vout=gles2,android_display")
+        }
     )
     private val mp = MediaPlayer(lib)
 
     /** Hardware (MediaCodec) or software (avcodec) video decoding. Some phones' hardware decoders give
      *  grey, smeared blocks on files they don't really support (e.g. 10-bit x265): software is slower but correct. */
-    var hwDecode = hw
-        private set
+    val hwDecode = hw
 
-    fun setDecoder(hw: Boolean) {
-        if (hw == hwDecode) return
-        hwDecode = hw
-        val pos = if (pendingSeek > 0 && mp.time <= 0) pendingSeek else mp.time.coerceAtLeast(0)
-        load(pos)
+    init {
+        ErrLog.append(ctx, "[vlc] decoding: " + if (hw) "hardware (MediaCodec)" else "software (FFmpeg) + GPU output")
     }
     private var items: List<MediaItem> = emptyList()
     private var index = 0
