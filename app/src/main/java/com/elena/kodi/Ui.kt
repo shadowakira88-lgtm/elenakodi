@@ -135,6 +135,28 @@ open class FocusRow(c: Context) : LinearLayout(c) {
 
 /** ListView ala Kodi: pilihan terserlah dengan warna biru. */
 class KodiList(c: Context) : ListView(c) {
+    // One tap opens the row. (After using the keypad the list is out of touch mode, and ListView
+    // then spends the first tap only on moving the highlight.)
+    private val taps = android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onSingleTapUp(e: MotionEvent): Boolean = true
+    })
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val tap = taps.onTouchEvent(ev) && ev.actionMasked == MotionEvent.ACTION_UP
+        if (!tap) return super.onTouchEvent(ev)
+        val cancel = MotionEvent.obtain(ev)
+        cancel.action = MotionEvent.ACTION_CANCEL
+        super.onTouchEvent(cancel)
+        cancel.recycle()
+        val p = pointToPosition(ev.x.toInt(), ev.y.toInt())
+        if (p >= 0 && adapter != null && adapter.isEnabled(p)) {
+            setSelection(p)
+            val v = getChildAt(p - firstVisiblePosition)
+            performItemClick(v, p, getItemIdAtPosition(p))
+        }
+        return true
+    }
+
     init {
         divider = null
         dividerHeight = 0
@@ -379,6 +401,38 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
     }
 
     private fun maxH(): Int = (ctx.resources.displayMetrics.heightPixels * 0.62f).toInt()
+
+    /**
+     * Keeps D-pad focus inside the open dialog: at the first/last row the key does nothing instead of
+     * jumping to the screen behind (from where it could not come back). [keyCode] is the key after remapping.
+     * True = the key was dealt with here.
+     */
+    fun guard(keyCode: Int, e: KeyEvent): Boolean {
+        val r = root as? ViewGroup ?: return false
+        val dir = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+            KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+            else -> return false
+        }
+        val f = r.findFocus()
+        if (f == null) {
+            // focus already got out: bring it back to the dialog
+            if (e.action == KeyEvent.ACTION_DOWN) {
+                val first = r.focusables.firstOrNull { it.isShown }
+                first?.requestFocusFromTouch()
+            }
+            return true
+        }
+        val next = android.view.FocusFinder.getInstance().findNextFocus(r, f, dir)
+        if (next != null) return false
+        if (e.action == KeyEvent.ACTION_DOWN && (dir == View.FOCUS_LEFT || dir == View.FOCUS_RIGHT)) {
+            // rows with ‹ › values change on left/right
+            f.dispatchKeyEvent(KeyEvent(e.downTime, e.eventTime, e.action, keyCode, e.repeatCount, e.metaState))
+        }
+        return true
+    }
 
     fun showChoice(
         title: String, labels: List<String>, selected: Int,

@@ -901,6 +901,8 @@ fun videoListScreen(act: MainActivity, title: String, vids: List<VideoItem>, met
 
 /** Movies: flat list of all videos. TV shows: grouped by sub-folder (series). */
 fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: String): ListScreen {
+    // Kodi-style library (titles, posters, episodes from the internet) unless online details are turned off
+    if (Prefs.metaOn && path.startsWith("/")) return LibFolderScreen(act, kind == "tv", name, path)
     if (kind != "tv") {
         return ListScreen(act, name) { videoEntries(act, MediaDirs.videos(path)) }.enableDetail()
             .also { it.saveHere = SItem(name, "dir", path) }

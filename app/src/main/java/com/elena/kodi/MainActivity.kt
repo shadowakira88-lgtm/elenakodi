@@ -273,6 +273,10 @@ class MainActivity : Activity() {
             return true
         }
         val sa = SysKeymap.actionFor(e.keyCode)
+        if (overlay.isOpen) {
+            val eff = if (sa != null && sa != SysAct.MENU && sa != SysAct.BACK && SysKeymap.isCustom(sa)) sa.target else e.keyCode
+            if (overlay.guard(eff, e)) return true
+        }
         if (sa != null) {
             when (sa) {
                 SysAct.BACK -> {

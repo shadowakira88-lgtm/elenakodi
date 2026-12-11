@@ -1771,6 +1771,8 @@ class PlayerActivity : Activity(), Player.Listener {
                 if (e.action == KeyEvent.ACTION_UP) overlay.dismiss()
                 return true
             }
+            val eff = if (sa != null && sa != SysAct.MENU && SysKeymap.isCustom(sa)) sa.target else e.keyCode
+            if (overlay.guard(eff, e)) return true
             if (sa != null && sa != SysAct.MENU && SysKeymap.isCustom(sa) && sa.target != e.keyCode) {
                 val handled = super.dispatchKeyEvent(KeyEvent(e.downTime, e.eventTime, e.action, sa.target, e.repeatCount, e.metaState))
                 if (!handled && e.action == KeyEvent.ACTION_DOWN && sa.target != KeyEvent.KEYCODE_DPAD_CENTER) moveFocus(sa.target)
