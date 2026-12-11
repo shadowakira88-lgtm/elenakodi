@@ -72,6 +72,38 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
     private var params: TrackSelectionParameters = TrackSelectionParameters.DEFAULT
     private var surface: Surface? = null
     private var pendingSeek = -1L
+
+    // VLC only updates its play time a few times a second (sometimes once a second), so subtitles
+    // driven by it blink and short lines can be missed. Between updates the time is moved on
+    // with the clock; small differences are smoothed out, big ones (a seek) are taken as they are.
+    private var tRaw = -1L
+    private var tBase = 0L
+    private var tAt = 0L
+
+    private fun resetClock() {
+        tRaw = -1L
+    }
+
+    private fun smoothTime(): Long {
+        val raw = mp.time.coerceAtLeast(0)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val playing = mp.isPlaying
+        if (!playing) {
+            tRaw = raw
+            tBase = raw
+            tAt = now
+            return raw
+        }
+        if (raw != tRaw) {
+            val est = if (tRaw >= 0) tBase + ((now - tAt) * speed).toLong() else raw
+            tRaw = raw
+            tBase = if (Math.abs(raw - est) > 600) raw else (est * 3 + raw) / 4
+            tAt = now
+        }
+        val e = tBase + ((now - tAt) * speed).toLong()
+        // never run far ahead of VLC (e.g. while it is buffering)
+        return e.coerceIn(raw - 600, raw + 1500)
+    }
     private var tracks = Tracks.EMPTY
     private var lastLen = 0L
 
@@ -236,6 +268,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
     // ------------------------------------------------------------ media
 
     private fun load(startMs: Long) {
+        resetClock()
         val item = items.getOrNull(index) ?: return
         val uri = item.localConfiguration?.uri ?: return
         val m = if (uri.scheme == "file") Media(lib, uri.path ?: "") else Media(lib, uri)
@@ -301,6 +334,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
         } else if (state == Player.STATE_BUFFERING && mp.time <= 0) {
             pendingSeek = pos
         } else {
+            resetClock()
             mp.setTime(pos)
             if (state == Player.STATE_ENDED) state = Player.STATE_READY
         }
@@ -411,7 +445,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
         if (items.isNotEmpty()) {
             b.setCurrentMediaItemIndex(index)
             b.setContentPositionMs {
-                if (released) 0L else if (pendingSeek > 0 && mp.time <= 0) pendingSeek else mp.time.coerceAtLeast(0)
+                if (released) 0L else if (pendingSeek > 0 && mp.time <= 0) pendingSeek else smoothTime()
             }
         }
         return b.build()
