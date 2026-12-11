@@ -534,13 +534,13 @@ object Downloads {
     }
 
     /** Subtitle files of a torrent whose video was not downloaded here: saved in the download folder, named after the video. */
-    fun addSubsOnlyTorrent(ctx: Context, hash: String, fileIdx: Int, trackers: List<String>, name: String, meta: String): String {
+    fun addSubsOnlyTorrent(ctx: Context, hash: String, fileIdx: Int, trackers: List<String>, name: String, meta: String, picks: List<Int>? = null): String {
         val dir = File(ctx.cacheDir, "subdl").also { it.mkdirs() }
         list().add(
             Job(
                 "s" + System.nanoTime(), "torrent", "$name (subtitles)", hash.lowercase(), fileIdx, trackers, dir.absolutePath,
                 meta = meta, subsOnly = true, subsFor = folder(ctx).absolutePath + "/"
-            )
+            ).also { it.subPick = picks }
         )
         save()
         startService(ctx)

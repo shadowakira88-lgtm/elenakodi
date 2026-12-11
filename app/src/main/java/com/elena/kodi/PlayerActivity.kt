@@ -1356,6 +1356,10 @@ class PlayerActivity : Activity(), Player.Listener {
         acts.add { searchSubsOnline() }
         labels.add("Load subtitle from file…")
         acts.add { browseSubFiles(null) }
+        if (torrentSubList() != null) {
+            labels.add("Subtitles from the torrent…")
+            acts.add { torrentSubsMenu() }
+        }
         val aj = aiJobHere()
         labels.add(
             when {
@@ -1376,6 +1380,94 @@ class PlayerActivity : Activity(), Player.Listener {
         if (subMode == 1) sel = 2 + extIndex
         else if (subMode == 2) sel = 2 + extSubs.size + embSubs.indexOfFirst { it === curEmb }
         overlay.showChoice("Subtitles", labels, sel.coerceAtLeast(0)) { i -> acts[i]() }
+    }
+
+    /** "index|path|size" of the subtitle files in the torrent this video comes from (streamed now, or downloaded), else null. */
+    private fun torrentSubList(): List<String>? {
+        val cp = curPath()?.let { cleanUrl(it) } ?: return null
+        if (cp.startsWith("http://127.0.0.1")) return Torrents.liveSubs()
+        if (cp.startsWith("/")) return Downloads.list().firstOrNull { it.kind == "torrent" && !it.subsOnly && it.path == cp }?.subList
+        return null
+    }
+
+    private fun torrentSubsMenu() {
+        val list = torrentSubList()
+        if (list == null || list.isEmpty()) {
+            overlay.showMessage("Subtitles", "This torrent has no separate subtitle files (they may be inside the video: see the \"In video\" entries).")
+            return
+        }
+        class It(val idx: Int, val path: String, val size: Long)
+        val items = list.mapNotNull {
+            val q = it.split('|')
+            if (q.size < 3) null else q[0].toIntOrNull()?.let { i -> It(i, q[1], q[2].toLongOrNull() ?: 0L) }
+        }.sortedBy { it.path.lowercase() }
+        val sel = items.filter { SubPickScreen.likely(it.path) }.map { it.idx }.toMutableSet()
+        val rows = ArrayList<SettingItem>()
+        rows.add(SettingItem("▶ Download the chosen subtitles", { "${sel.size} chosen" }, {
+            overlay.dismiss()
+            if (sel.isNotEmpty()) downloadTorrentSubs(sel.sorted())
+        }))
+        for (it in items) {
+            rows.add(
+                toggleItem("${File(it.path).name}  (${if (it.size < 1_000_000) "${it.size / 1024} KB" else "${it.size / 1_000_000} MB"})",
+                    { it.idx in sel }, { on -> if (on) sel.add(it.idx) else sel.remove(it.idx) })
+            )
+        }
+        overlay.showSettings("Subtitles in this torrent (${items.size})", rows)
+    }
+
+    private fun downloadTorrentSubs(picks: List<Int>) {
+        val cp = curPath()?.let { cleanUrl(it) } ?: return
+        if (cp.startsWith("http://127.0.0.1")) {
+            // streaming: fetch just those small files from the running torrent and load them here
+            val status = overlay.showMessage("Subtitles", "Getting subtitles…", null)
+            Thread {
+                val files = try {
+                    Torrents.fetchLive(picks, { t -> runOnUiThread { status(t) } }, { !overlay.isOpen })
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                runOnUiThread {
+                    if (!overlay.isOpen) return@runOnUiThread
+                    overlay.dismiss()
+                    if (files.isEmpty()) {
+                        overlay.showMessage("Subtitles", "Could not get those subtitle files (too few peers). Try again in a moment.")
+                    } else {
+                        val first = extSubs.size
+                        extSubs = extSubs + files.filter { f -> extSubs.none { it.path == f.absolutePath } }
+                            .map { f -> SubSource(f.name, f.nameWithoutExtension.lowercase(), f.absolutePath, null) }
+                        if (extSubs.size > first) pickExternal(first)
+                        android.widget.Toast.makeText(this, "${files.size} subtitle files added: see the Subtitles menu", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
+            return
+        }
+        // downloaded video: fetch them next to the video in the background, then add them here
+        val job = Downloads.list().firstOrNull { it.kind == "torrent" && !it.subsOnly && it.path == cp } ?: return
+        val msg = Downloads.addSubsOnly(this, job, picks)
+        android.widget.Toast.makeText(this, "Downloading ${picks.size} subtitle files…", android.widget.Toast.LENGTH_LONG).show()
+        Thread {
+            val t0 = System.currentTimeMillis()
+            while (!isFinishing && System.currentTimeMillis() - t0 < 15 * 60_000L) {
+                Thread.sleep(2000)
+                val sj = Downloads.list().lastOrNull { it.subsOnly && it.subsFor == job.path } ?: continue
+                if (sj.state == "done" || sj.state == "error") {
+                    runOnUiThread {
+                        if (isFinishing) return@runOnUiThread
+                        val fresh = Library.findSubs(cp).filter { f -> extSubs.none { it.path == f.path } }
+                        extSubs = extSubs + fresh
+                        android.widget.Toast.makeText(
+                            this,
+                            if (fresh.isEmpty()) "No new subtitle files arrived." else "${fresh.size} subtitle files added: see the Subtitles menu",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    break
+                }
+            }
+        }.start()
+        ErrLog.append(this, "[subs] $msg")
     }
 
     private fun showSubSettings() {

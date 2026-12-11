@@ -24,7 +24,7 @@ object Torrents {
 
     private class Cur(
         val hash: String, val h: TorrentHandle, val file: File, val size: Long,
-        val offset: Long, val pieceLen: Long, val numPieces: Int
+        val offset: Long, val pieceLen: Long, val numPieces: Int, val dir: File
     )
 
     @Volatile private var cur: Cur? = null
@@ -179,7 +179,7 @@ object Torrents {
         val size = fs.fileSize(idx)
         val first = (offset / pl).toInt()
         val last = ((offset + size - 1) / pl).toInt()
-        val c = Cur(h0, handle, File(dir, fs.filePath(idx)), size, offset, pl, ti.numPieces())
+        val c = Cur(h0, handle, File(dir, fs.filePath(idx)), size, offset, pl, ti.numPieces(), dir)
 
         val headN = minOf(last - first + 1, maxOf(2, ((5_000_000L + pl - 1) / pl).toInt()))
         for (k in 0 until headN) handle.setPieceDeadline(first + k, 200 + k * 150)
@@ -209,6 +209,92 @@ object Torrents {
         }
         cur = c
         return "http://127.0.0.1:${ensureServer()}/video"
+    }
+
+    // ---------------------------------------------------------------- file list / subtitle files
+
+    private val SUBX = setOf("srt", "ass", "ssa", "vtt", "sub", "idx")
+
+    /** (index, path, size) of every file in the torrent. Waits for the metadata only; nothing is downloaded. */
+    fun listFiles(
+        ctx: Context, hash: String, name: String, trackers: List<String>,
+        status: (String) -> Unit, cancelled: () -> Boolean
+    ): List<Triple<Int, String, Long>> {
+        val h0 = hash.lowercase()
+        fun grab(ti: org.libtorrent4j.TorrentInfo): List<Triple<Int, String, Long>> {
+            val fs = ti.files()
+            return (0 until fs.numFiles()).map { Triple(it, fs.filePath(it), fs.fileSize(it)) }
+        }
+        cur?.takeIf { it.hash == h0 }?.h?.torrentFile()?.let { return grab(it) }
+        val s = session()
+        val sha = Sha1Hash.parseHex(h0)
+        val had = s.find(sha)?.isValid == true
+        if (!had) s.download(magnet(h0, name, trackers), dir(ctx), TorrentFlags.DEFAULT_DONT_DOWNLOAD)
+        val t0 = System.currentTimeMillis()
+        try {
+            while (true) {
+                if (cancelled()) throw Exception("Cancelled")
+                val h = s.find(sha)
+                if (h != null && h.isValid) {
+                    val ti = h.torrentFile()
+                    if (ti != null) return grab(ti)
+                    val st = h.status()
+                    status("Finding peers…\nPeers: ${st.numPeers()}  Seeders: ${st.numSeeds()}")
+                }
+                if (System.currentTimeMillis() - t0 > 90_000) throw Exception("No peers found, could not read the file list.")
+                Thread.sleep(500)
+            }
+        } finally {
+            if (!had) abort(sha)
+        }
+    }
+
+    /** The subtitle files that go with video file [video] (all of them when the torrent has one video). */
+    fun subCandidates(files: List<Triple<Int, String, Long>>, video: Int): List<Triple<Int, String, Long>> {
+        val subs = files.filter { it.second.substringAfterLast('.', "").lowercase() in SUBX }
+        val videos = files.count { f -> videoExt.any { f.second.lowercase().endsWith(it) } }
+        if (videos <= 1) return subs
+        val base = File(files.firstOrNull { it.first == video }?.second ?: return subs).nameWithoutExtension.lowercase()
+        val ep = Regex("s\\d{1,2}e\\d{1,3}", RegexOption.IGNORE_CASE).find(base)?.value?.lowercase()
+        return subs.filter { val p = it.second.lowercase(); p.contains(base) || (ep != null && p.contains(ep)) }
+    }
+
+    /** The video file that will be played/downloaded: [fileIdx] when valid, else the biggest video. */
+    fun pickVideo(files: List<Triple<Int, String, Long>>, fileIdx: Int): Int {
+        if (files.any { it.first == fileIdx }) return fileIdx
+        return files.filter { f -> videoExt.any { f.second.lowercase().endsWith(it) } }.maxByOrNull { it.third }?.first ?: -1
+    }
+
+    /** Subtitle files of the torrent being streamed right now, as "index|path|size" (null = nothing is streaming). */
+    fun liveSubs(): List<String>? {
+        val c = cur ?: return null
+        val ti = try {
+            c.h.torrentFile()
+        } catch (e: Throwable) {
+            null
+        } ?: return null
+        val fs = ti.files()
+        return (0 until fs.numFiles()).filter { fs.filePath(it).substringAfterLast('.', "").lowercase() in SUBX }
+            .map { "$it|${fs.filePath(it)}|${fs.fileSize(it)}" }
+    }
+
+    /** Downloads these subtitle files of the streaming torrent (small) and returns them once complete. */
+    fun fetchLive(idxs: List<Int>, status: (String) -> Unit, cancelled: () -> Boolean): List<File> {
+        val c = cur ?: throw Exception("The stream has stopped.")
+        val fs = c.h.torrentFile()?.files() ?: throw Exception("The torrent info is not ready.")
+        for (i in idxs) c.h.filePriority(i, Priority.DEFAULT)
+        val t0 = System.currentTimeMillis()
+        while (true) {
+            if (cancelled()) throw Exception("Cancelled")
+            val prog = c.h.fileProgress()
+            val done = idxs.count { prog[it] >= fs.fileSize(it) }
+            status("Getting subtitles… $done / ${idxs.size}")
+            if (done == idxs.size) break
+            if (System.currentTimeMillis() - t0 > 180_000) break
+            Thread.sleep(500)
+        }
+        val prog = c.h.fileProgress()
+        return idxs.filter { prog[it] >= fs.fileSize(it) }.map { File(c.dir, fs.filePath(it)) }.filter { it.isFile }
     }
 
     private fun abort(sha: Sha1Hash) {

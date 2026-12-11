@@ -524,15 +524,28 @@ private fun downloadSubsOnly(act: MainActivity, s: JSONObject, firstLine: String
     if (s.has("infoHash")) {
         labels.add("Subtitle files inside this torrent")
         acts.add {
-            val trackers = ArrayList<String>()
-            s.optJSONArray("sources")?.let { src ->
-                for (i in 0 until src.length()) {
-                    val v = src.optString(i)
-                    if (v.startsWith("tracker:")) trackers.add(v.removePrefix("tracker:"))
-                }
-            }
+            val trackers = torrentTrackers(s)
             val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
-            act.overlay.showMessage("Subtitles", Downloads.addSubsOnlyTorrent(act, s.optString("infoHash"), idx, trackers, base, if (id.isNotEmpty()) "$type|$id" else ""))
+            val meta = if (id.isNotEmpty()) "$type|$id" else ""
+            withTorrentFiles(act, s, base) { files ->
+                if (files == null) {
+                    act.overlay.showMessage("Subtitles", Downloads.addSubsOnlyTorrent(act, s.optString("infoHash"), idx, trackers, base, meta))
+                    return@withTorrentFiles
+                }
+                val cand = Torrents.subCandidates(files, Torrents.pickVideo(files, idx))
+                if (cand.isEmpty()) {
+                    act.overlay.showMessage("Subtitles", "This torrent has no separate subtitle files (they may be inside the video).")
+                    return@withTorrentFiles
+                }
+                act.push(
+                    SubPickScreen(
+                        act, "Choose subtitles to download", cand.map { SubPickScreen.Item(it.first, it.second, it.third) },
+                        cand.filter { SubPickScreen.likely(it.second) }.map { it.first }.toSet(), "Download the chosen subtitles"
+                    ) { picks ->
+                        act.overlay.showMessage("Subtitles", Downloads.addSubsOnlyTorrent(act, s.optString("infoHash"), idx, trackers, base, meta, picks))
+                    }
+                )
+            }
         }
     }
     if (id.isNotEmpty()) {
@@ -584,18 +597,44 @@ private fun downloadSubsOnly(act: MainActivity, s: JSONObject, firstLine: String
     act.overlay.showChoice("Download subtitles only", labels, 0) { i -> acts[i]() }
 }
 
+private fun torrentTrackers(s: JSONObject): List<String> {
+    val trackers = ArrayList<String>()
+    s.optJSONArray("sources")?.let { src ->
+        for (i in 0 until src.length()) {
+            val v = src.optString(i)
+            if (v.startsWith("tracker:")) trackers.add(v.removePrefix("tracker:"))
+        }
+    }
+    return trackers
+}
+
+/** Reads the torrent's file list (metadata only), then calls [cb]; null = it could not be read. */
+private fun withTorrentFiles(act: MainActivity, s: JSONObject, display: String, cb: (List<Triple<Int, String, Long>>?) -> Unit) {
+    val status = act.overlay.showMessage("Reading torrent", "Getting the file list…", null)
+    val hash = s.optString("infoHash")
+    val trackers = torrentTrackers(s)
+    Thread {
+        val r = try {
+            Torrents.listFiles(act, hash, display, trackers, { t -> act.ui.post { status(t) } }, { !act.overlay.isOpen })
+        } catch (e: Exception) {
+            null
+        }
+        act.ui.post {
+            if (!act.overlay.isOpen) return@post // abang closed the box: cancelled
+            act.overlay.dismiss()
+            cb(r)
+        }
+    }.start()
+}
+
 private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fileName: String, type: String = "", id: String = "") {
-    val go = {
+    val go = { picks: List<Int>? ->
         val msg = if (s.has("infoHash")) {
-            val trackers = ArrayList<String>()
-            s.optJSONArray("sources")?.let { src ->
-                for (i in 0 until src.length()) {
-                    val v = src.optString(i)
-                    if (v.startsWith("tracker:")) trackers.add(v.removePrefix("tracker:"))
-                }
-            }
             val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
-            Downloads.addTorrent(act, fileName.ifEmpty { display }, s.optString("infoHash"), idx, trackers, meta = if (id.isNotEmpty()) "$type|$id" else "")
+            Downloads.addTorrent(
+                act, fileName.ifEmpty { display }, s.optString("infoHash"), idx, torrentTrackers(s),
+                meta = if (id.isNotEmpty()) "$type|$id" else "", subPick = picks
+            )
         } else {
             Downloads.addUrl(act, display, s.optString("url"))
         }
@@ -606,7 +645,22 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
     ) {
         act.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4720)
     }
-    go()
+    if (!s.has("infoHash")) {
+        go(null)
+        return
+    }
+    // a torrent: read its file list first so abang can choose which subtitle files to get
+    val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
+    withTorrentFiles(act, s, fileName.ifEmpty { display }) { files ->
+        val cand = if (files == null) emptyList() else Torrents.subCandidates(files, Torrents.pickVideo(files, idx))
+        if (cand.isEmpty()) go(null)
+        else act.push(
+            SubPickScreen(
+                act, "Choose subtitles to download", cand.map { SubPickScreen.Item(it.first, it.second, it.third) },
+                cand.filter { SubPickScreen.likely(it.second) }.map { it.first }.toSet(), "Download with the chosen subtitles"
+            ) { picks -> go(picks) }
+        )
+    }
 }
 
 internal fun playTorrent(act: MainActivity, s: JSONObject, type: String, id: String, display: String) {
