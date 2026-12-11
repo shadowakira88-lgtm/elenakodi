@@ -138,6 +138,8 @@ class KodiList(c: Context) : ListView(c) {
     // Touch: first tap only highlights the row (the info panel shows its details), a second tap on
     // the same row opens it. Keypad: the highlighted row is "armed" too, so one tap opens it.
     private var armed = -1
+    /** called when a row is picked by a first touch (the list's own selection callback is not reliable in touch mode) */
+    var onPicked: ((Int) -> Unit)? = null
     private val taps = android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapUp(e: MotionEvent): Boolean = true
     })
@@ -157,7 +159,9 @@ class KodiList(c: Context) : ListView(c) {
             } else {
                 armed = p
                 requestFocus()
-                setSelection(p)
+                // keep the row where it is (setSelection would scroll it to the top of the list)
+                setSelectionFromTop(p, getChildAt(p - firstVisiblePosition)?.top ?: 0)
+                onPicked?.invoke(p)
             }
         }
         return true

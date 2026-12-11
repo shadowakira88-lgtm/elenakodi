@@ -643,6 +643,10 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
             onContext()
             true
         }
+        list.onPicked = { pos ->
+            lastPos = pos
+            updateDetail(pos)
+        }
         list.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                 lastPos = pos
