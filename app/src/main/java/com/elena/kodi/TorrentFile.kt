@@ -65,7 +65,7 @@ object TorrentFile {
         /** Starts the downloads; when the torrent has subtitle files abang first picks which ones to get. */
         fun download(vs: List<Int>) {
             val cand = if (vs.size == 1) matchSubs(vs[0]) else subs
-            val start = { picked: List<Int> ->
+            val start: (List<Int>) -> Unit = { picked ->
                 var msg = ""
                 for (v in vs) {
                     val mine = matchSubs(v).filter { it in picked }
@@ -76,6 +76,7 @@ object TorrentFile {
                     (if (vs.size > 1) "${vs.size} videos are downloading in the background.\n" else "") + msg +
                         "\n\n" + (if (picked.isEmpty()) "No subtitle files chosen." else "${picked.size} subtitle files chosen.")
                 )
+                Unit
             }
             if (cand.isEmpty()) start(emptyList())
             else act.push(
