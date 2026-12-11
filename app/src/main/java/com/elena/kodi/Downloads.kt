@@ -38,6 +38,10 @@ object Downloads {
         @Volatile var peers = 0
         @Volatile var prioSet = false
         @Volatile var startedAt = 0L
+        /** the subtitle files abang chose (indexes in the torrent); null = none chosen yet */
+        var subPick: List<Int>? = null
+        /** every subtitle file inside the torrent: "index|path|size" (known once the torrent's file list arrived) */
+        var subList: List<String> = emptyList()
     }
 
     private var jobs: MutableList<Job>? = null
@@ -60,7 +64,10 @@ object Downloads {
                         o.optString("url"), o.optString("hdr"), o.optBoolean("hls"), o.optString("meta"),
                         o.optString("ex").split(',').mapNotNull { it.toIntOrNull() }, o.optBoolean("so"), o.optString("sf"),
                         o.optString("pl").split('\n').filter { it.isNotEmpty() }
-                    )
+                    ).also { jb ->
+                        if (o.optBoolean("spset")) jb.subPick = o.optString("sp").split(',').mapNotNull { it.toIntOrNull() }
+                        jb.subList = o.optString("sl").split('\n').filter { it.isNotEmpty() }
+                    }
                 )
             }
         } catch (e: Exception) {
@@ -79,6 +86,7 @@ object Downloads {
                     .put("size", j.size).put("done", j.done).put("dm", j.dmId).put("err", j.err)
                     .put("url", j.url).put("hdr", j.hdr).put("hls", j.hls).put("meta", j.meta)
                     .put("ex", j.extras.joinToString(",")).put("so", j.subsOnly).put("sf", j.subsFor).put("pl", j.placed.joinToString("\n"))
+                    .put("spset", j.subPick != null).put("sp", j.subPick?.joinToString(",") ?: "").put("sl", j.subList.joinToString("\n"))
             )
         }
         Prefs.sp.edit().putString("downloads_v1", a.toString()).apply()
@@ -106,10 +114,14 @@ object Downloads {
     fun isDownloading(hash: String): Boolean =
         list().any { it.kind == "torrent" && it.hash.equals(hash, true) && (it.state == "active" || it.state == "paused") }
 
-    fun addTorrent(ctx: Context, name: String, hash: String, fileIdx: Int, trackers: List<String>, magnet: String = "", meta: String = ""): String {
+    fun addTorrent(
+        ctx: Context, name: String, hash: String, fileIdx: Int, trackers: List<String>, magnet: String = "", meta: String = "",
+        subPick: List<Int>? = null
+    ): String {
         val h = hash.lowercase()
         val ex = list().firstOrNull { it.kind == "torrent" && it.hash == h && it.fileIdx == fileIdx }
         if (ex != null && ex.state != "error") {
+            if (subPick != null) setSubPick(ctx, ex, subPick)
             if (ex.state == "paused") ex.state = "active"
             save()
             startService(ctx)
@@ -117,10 +129,18 @@ object Downloads {
         }
         ex?.let { list().remove(it) }
         val dir = folder(ctx)
-        list().add(Job("t" + System.nanoTime(), "torrent", name, h, fileIdx, trackers, dir.absolutePath, url = magnet, meta = meta))
+        list().add(Job("t" + System.nanoTime(), "torrent", name, h, fileIdx, trackers, dir.absolutePath, url = magnet, meta = meta).also { it.subPick = subPick })
         save()
         startService(ctx)
         return "Downloading in the background to:\n${dir.absolutePath}\n\nSee progress in Add-ons → Downloads or the notification."
+    }
+
+    /** Only these subtitle files of the torrent are downloaded with the video. */
+    fun setSubPick(ctx: Context, j: Job, picks: List<Int>) {
+        j.subPick = picks
+        if (j.prioSet) j.extras = picks
+        save()
+        startService(ctx)
     }
 
     fun addUrl(ctx: Context, name: String, url: String): String {
@@ -407,7 +427,10 @@ object Downloads {
             if (j.fileIdx !in 0 until fs.numFiles()) j.fileIdx = Torrents.bestFile(fs)
             if (j.path.isEmpty() || !j.prioSet) {
                 // subtitle files that belong to this video (separate .srt/.ass in the torrent, e.g. a Subs folder)
-                j.extras = subtitleFiles(fs, j.fileIdx)
+                j.subList = (0 until fs.numFiles()).filter { fs.filePath(it).substringAfterLast('.', "").lowercase() in SUB_EXT }
+                    .map { "$it|${fs.filePath(it)}|${fs.fileSize(it)}" }
+                // only the subtitles abang chose (a "subtitles only" job without a choice takes the ones that fit the video)
+                j.extras = j.subPick?.filter { it in 0 until fs.numFiles() } ?: if (j.subsOnly) subtitleFiles(fs, j.fileIdx) else emptyList()
                 if (j.subsOnly) {
                     // no video here: name the subtitles after the torrent's video file, in the download folder
                     j.path = if (j.subsFor.endsWith("/")) File(j.subsFor, File(fs.filePath(j.fileIdx)).name).absolutePath else j.subsFor
@@ -525,13 +548,13 @@ object Downloads {
     }
 
     /** Fetch only the subtitle files of an already downloaded torrent video. */
-    fun addSubsOnly(ctx: Context, j: Job): String {
+    fun addSubsOnly(ctx: Context, j: Job, picks: List<Int>? = null): String {
         val dir = File(ctx.cacheDir, "subdl").also { it.mkdirs() }
         list().add(
             Job(
                 "s" + System.nanoTime(), "torrent", j.name + " (subtitles)", j.hash, j.fileIdx, j.trackers, dir.absolutePath,
                 url = j.url, meta = j.meta, subsOnly = true, subsFor = j.path
-            )
+            ).also { it.subPick = picks }
         )
         save()
         startService(ctx)
@@ -927,10 +950,23 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                         if (j.state == "error" || j.state == "paused" || j.state == "active") l.add("Restart download (from zero)" to {
                             Downloads.restart(act, j); self?.reload()
                         })
+                        if (j.kind == "torrent" && !j.subsOnly && j.subList.isNotEmpty() && (j.state == "active" || j.state == "paused")) {
+                            l.add("Choose subtitles (${j.subList.size} in this torrent)" to {
+                                pickTorrentSubs(act, j.subList, j.subPick, "Download the chosen subtitles") { picks ->
+                                    Downloads.setSubPick(act, j, picks)
+                                    self?.reload()
+                                }
+                            })
+                        }
                         if (j.state == "done" && playable && j.kind == "torrent" && !j.subsOnly) {
-                            l.add("Download subtitles only (from this torrent)" to {
-                                act.overlay.showMessage("Subtitles", Downloads.addSubsOnly(act, j))
-                                self?.reload()
+                            l.add("Download subtitles only (choose from this torrent)" to {
+                                if (j.subList.isEmpty()) {
+                                    act.overlay.showMessage("Subtitles", Downloads.addSubsOnly(act, j))
+                                    self?.reload()
+                                } else pickTorrentSubs(act, j.subList, j.subPick, "Download the chosen subtitles") { picks ->
+                                    act.overlay.showMessage("Subtitles", Downloads.addSubsOnly(act, j, picks))
+                                    self?.reload()
+                                }
                             })
                         }
                         if (j.state == "done" && playable && !j.subsOnly) {

@@ -52,33 +52,61 @@ object TorrentFile {
             return
         }
         vids.sortBy { fs.filePath(it).lowercase() }
+        fun matchSubs(v: Int): List<Int> {
+            if (vids.size <= 1) return subs
+            val base = File(fs.filePath(v)).nameWithoutExtension.lowercase()
+            val ep = Regex("s\\d{1,2}e\\d{1,3}", RegexOption.IGNORE_CASE).find(base)?.value?.lowercase()
+            return subs.filter {
+                val p = fs.filePath(it).lowercase()
+                p.contains(base) || (ep != null && p.contains(ep))
+            }
+        }
+
+        /** Starts the downloads; when the torrent has subtitle files abang first picks which ones to get. */
+        fun download(vs: List<Int>) {
+            val cand = if (vs.size == 1) matchSubs(vs[0]) else subs
+            val start = { picked: List<Int> ->
+                var msg = ""
+                for (v in vs) {
+                    val mine = matchSubs(v).filter { it in picked }
+                    msg = Downloads.addTorrent(act, File(fs.filePath(v)).nameWithoutExtension, hash, v, trackers, magnet, subPick = mine)
+                }
+                act.overlay.showMessage(
+                    "Download started",
+                    (if (vs.size > 1) "${vs.size} videos are downloading in the background.\n" else "") + msg +
+                        "\n\n" + (if (picked.isEmpty()) "No subtitle files chosen." else "${picked.size} subtitle files chosen.")
+                )
+            }
+            if (cand.isEmpty()) start(emptyList())
+            else act.push(
+                SubPickScreen(
+                    act, "Choose subtitles to download",
+                    cand.map { SubPickScreen.Item(it, fs.filePath(it), fs.fileSize(it)) },
+                    cand.filter { SubPickScreen.likely(fs.filePath(it)) }.toSet(), "Download with the chosen subtitles", start
+                )
+            )
+        }
+
         act.push(ListScreen(act, ti.name()) {
             val out = ArrayList<Entry>()
             if (vids.size > 1) {
-                out.add(Entry("Download all ${vids.size} videos" + (if (subs.isNotEmpty()) " + ${subs.size} subtitles" else ""), Downloads.gb(vids.sumOf { fs.fileSize(it) })) {
-                    for (i in vids + subs) Downloads.addTorrent(act, File(fs.filePath(i)).nameWithoutExtension, hash, i, trackers, magnet)
-                    act.overlay.showMessage("Download started", "${vids.size} videos" + (if (subs.isNotEmpty()) " and ${subs.size} subtitles" else "") +
-                        " are downloading in the background.\nOnly video and subtitle files are fetched.\n\nSee Add-ons → Downloads.")
+                out.add(Entry("Download all ${vids.size} videos", Downloads.gb(vids.sumOf { fs.fileSize(it) }) + (if (subs.isNotEmpty()) " · ${subs.size} subtitle files to choose from" else "")) {
+                    download(vids)
                 })
             }
             for (i in vids) {
                 val name = File(fs.filePath(i)).name
-                val base = name.substringBeforeLast('.').lowercase()
-                val mySubs = subs.filter { File(fs.filePath(it)).name.lowercase().startsWith(base) }
+                val mySubs = matchSubs(i)
                 val play = { streamFile(act, hash, i, name, trackers) }
                 out.add(
                     Entry(
-                        name.substringBeforeLast('.'), name + (if (mySubs.isNotEmpty()) " · +${mySubs.size} subtitle" else ""),
+                        name.substringBeforeLast('.'), name + (if (mySubs.isNotEmpty()) " · ${mySubs.size} subtitle files" else ""),
                         Downloads.gb(fs.fileSize(i)),
                         menu = {
                             listOf(
                                 "Play (stream)" to play,
                                 "Play with VLC (built-in)" to { EngineOnce.set(); play() },
-                                "Download" to {
-                                    val msg = Downloads.addTorrent(act, name.substringBeforeLast('.'), hash, i, trackers, magnet)
-                                    for (si in mySubs) Downloads.addTorrent(act, File(fs.filePath(si)).nameWithoutExtension, hash, si, trackers, magnet)
-                                    act.overlay.showMessage("Download started", msg)
-                                }
+                                "Download" to { download(listOf(i)) }
                             )
                         }
                     ) { play() }
@@ -166,4 +194,58 @@ object TorrentFile {
         s.put("sources", src)
         playTorrent(act, s, "movie", "", name.substringBeforeLast('.'))
     }
+}
+
+/** Pick which of the torrent's subtitle files to download (tick / untick, then confirm). */
+class SubPickScreen(
+    act: MainActivity, title: String, private val items: List<Item>, pre: Set<Int>,
+    private val okLabel: String, private val onDone: (List<Int>) -> Unit
+) : ListScreen(act, title, { emptyList() }) {
+    class Item(val idx: Int, val path: String, val size: Long)
+
+    private val sel = pre.toMutableSet()
+
+    init {
+        provider = { build() }
+    }
+
+    private fun build(): List<Entry> {
+        val out = ArrayList<Entry>()
+        out.add(
+            Entry(
+                if (sel.isEmpty()) "Continue without subtitles" else "$okLabel (${sel.size})",
+                if (sel.isEmpty()) "Nothing ticked" else "Only the ticked files are downloaded"
+            ) {
+                act.pop()
+                onDone(sel.sorted())
+            }
+        )
+        out.add(Entry(if (sel.size == items.size) "Untick all" else "Tick all", "${items.size} subtitle files in this torrent") {
+            if (sel.size == items.size) sel.clear() else sel.addAll(items.map { it.idx })
+            reload()
+        })
+        for (it in items.sortedBy { x -> x.path.lowercase() }) {
+            val on = it.idx in sel
+            out.add(Entry((if (on) "☑ " else "☐ ") + File(it.path).name, it.path.substringBeforeLast('/', ""), Downloads.gb(it.size).let { g -> if (it.size < 1_000_000) "${it.size / 1024} KB" else g }) {
+                if (on) sel.remove(it.idx) else sel.add(it.idx)
+                reload()
+            })
+        }
+        out.add(Entry("Cancel") { act.pop() })
+        return out
+    }
+
+    companion object {
+        private val LIKELY = Regex("(?i)(^|[^a-z])(eng|english|may|malay|melayu|bm|ms|indo|indonesian)([^a-z]|$)")
+        fun likely(path: String) = LIKELY.containsMatchIn(path)
+    }
+}
+
+/** Same chooser for a job's saved list ("index|path|size"). */
+fun pickTorrentSubs(act: MainActivity, list: List<String>, current: List<Int>?, ok: String, cb: (List<Int>) -> Unit) {
+    val items = list.mapNotNull {
+        val p = it.split('|')
+        if (p.size < 3) null else p[0].toIntOrNull()?.let { i -> SubPickScreen.Item(i, p[1], p[2].toLongOrNull() ?: 0L) }
+    }
+    act.push(SubPickScreen(act, "Choose subtitles", items, current?.toSet() ?: items.filter { SubPickScreen.likely(it.path) }.map { it.idx }.toSet(), ok, cb))
 }

@@ -693,9 +693,13 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
 
     fun reload() {
         val keep = list.selectedItemPosition
+        // keep the row at the same place on the screen (setSelection would jump it to the top)
+        val off = list.getChildAt(keep - list.firstVisiblePosition)?.top
         entries = provider()
         adapter.notifyDataSetChanged()
-        if (keep in entries.indices) list.setSelection(keep)
+        if (keep in entries.indices) {
+            if (off != null) list.setSelectionFromTop(keep, off) else list.setSelection(keep)
+        }
         if (detailOn) list.post { refreshDetail() }
     }
 
