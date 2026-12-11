@@ -41,6 +41,8 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
         ctx.applicationContext,
         arrayListOf(
             "--network-caching=4000", "--file-caching=2000", "--audio-time-stretch", "--avcodec-skiploopfilter=1",
+            // subtitles are drawn by the app (one at a time): VLC must not show its own or pick up .srt files
+            "--no-sub-autodetect-file",
             // frames decoded in software are written as RGBA: the YUV (YV12) default shows up as a flat
             // colour on some MediaTek GPUs when it goes through our GL/VR surface
             "--android-display-chroma=RV32"
@@ -82,6 +84,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
                         mp.setTime(pendingSeek)
                         pendingSeek = -1
                     }
+                    if (mp.spuTrack != -1) mp.setSpuTrack(-1)
                     refreshTracks()
                     sizeFromTrack()
                     pollSize(0)
@@ -89,6 +92,8 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
                 MediaPlayer.Event.Paused -> if (state == Player.STATE_BUFFERING) state = Player.STATE_READY
                 MediaPlayer.Event.Buffering -> state = if (ev.buffering < 100f) Player.STATE_BUFFERING else Player.STATE_READY
                 MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> {
+                    // VLC turns on a "default" subtitle track by itself: that would sit on top of ours
+                    if (mp.spuTrack != -1) mp.setSpuTrack(-1)
                     refreshTracks()
                     sizeFromTrack()
                 }

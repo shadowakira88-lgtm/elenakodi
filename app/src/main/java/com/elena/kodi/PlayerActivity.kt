@@ -107,6 +107,63 @@ class PlayerActivity : Activity(), Player.Listener {
     private var subLabel = "Off"
     private var subChosen = false
     private var lastSubKey = -1
+    /** The user picked a subtitle (or Off) for this video: don't let auto-selection override it. */
+    private var userPicked = false
+
+    // ---- per-video subtitle memory: "off", "ext:<path or label>", "emb:<label>"
+    private fun subPrefs() = getSharedPreferences("subpick", MODE_PRIVATE)
+    private fun subKey(): String? = curPath()?.let { cleanUrl(it) }
+    private fun rememberSub(v: String) {
+        val k = subKey() ?: return
+        subPrefs().edit().putString(k, v).apply()
+    }
+    private fun rememberedSub(): String? = subKey()?.let { subPrefs().getString(it, null) }
+    private fun extKey(s: SubSource) = "ext:" + (s.path ?: s.label)
+
+    /** Picked by the user from the menu or the toggle: remember it for next time. */
+    private fun pickExternal(i: Int) {
+        userPicked = true
+        extSubs.getOrNull(i)?.let { rememberSub(extKey(it)) }
+        selectExternal(i)
+    }
+
+    private fun pickEmbedded(e: Emb) {
+        userPicked = true
+        rememberSub("emb:" + e.label)
+        selectEmbedded(e)
+    }
+
+    private fun pickOff() {
+        userPicked = true
+        if (subMode == 1) lastSubOn = extIndex
+        rememberSub("off")
+        setSubOff()
+    }
+
+    /** Re-applies what was chosen last time for this video. True when it decided (even "off"). */
+    private fun applyRemembered(): Boolean {
+        val r = rememberedSub() ?: return false
+        if (r == "off") {
+            if (subMode != 0) setSubOff() else setTextDisabled(true)
+            return true
+        }
+        if (r.startsWith("ext:")) {
+            val i = extSubs.indexOfFirst { extKey(it) == r }
+            if (i >= 0) {
+                if (!(subMode == 1 && extIndex == i)) selectExternal(i)
+                return true
+            }
+        } else if (r.startsWith("emb:")) {
+            val e = embSubs.firstOrNull { "emb:" + it.label == r }
+            if (e != null) {
+                if (curEmb !== e) selectEmbedded(e)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun isBound(label: String) = label.contains("Bound subtitle") || label.endsWith("(default)")
 
     private val hideRun = Runnable { if (!overlay.isOpen) hideOsd() }
     private val msgHide = Runnable { msgTv.visibility = View.GONE }
@@ -621,7 +678,7 @@ class PlayerActivity : Activity(), Player.Listener {
                 }
                 ui.post {
                     extSubs = extSubs + SubSource(name, name.lowercase(), null, bytes)
-                    if (subMode == 0 && Prefs.subAuto) selectExternal(extSubs.size - 1)
+                    pickExternal(extSubs.size - 1)
                 }
             } catch (e: Exception) {
                 // abaikan
@@ -745,6 +802,8 @@ class PlayerActivity : Activity(), Player.Listener {
         embSubs = emptyList()
         curEmb = null
         subChosen = false
+        userPicked = false
+        lastSubOn = -1
         delayMs = 0L
         subLabel = "Off"
         lastSubKey = -1
@@ -857,9 +916,9 @@ class PlayerActivity : Activity(), Player.Listener {
                 if (list.isEmpty()) return@post
                 extSubs = list.map { (label, file) -> SubSource(label, label.lowercase(), file.absolutePath, null) } + extSubs
                 toast("${list.size} embedded subtitle${if (list.size > 1) "s" else ""} ready — see Subtitles")
-                if (subMode == 0 && !subChosen) {
+                if (!userPicked && !applyRemembered() && subMode == 0) {
                     // a subtitle bound into the file is marked default: show it straight away
-                    val bound = extSubs.indexOfFirst { it.label.endsWith("(default)") || it.label.contains("Bound subtitle") }
+                    val bound = extSubs.indexOfFirst { isBound(it.label) }
                     val code = Cfg.langCodes.getOrElse(Prefs.subLang) { "" }
                     val want = if (code.isEmpty()) "" else SubSearch.langName(code).lowercase()
                     val i = if (bound >= 0) bound else if (Prefs.subAuto) extSubs.indexOfFirst { want.isNotEmpty() && it.lang.contains(want) } else -1
@@ -1108,8 +1167,19 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     private fun autoSelectSub() {
+        if (userPicked) return
+        if (applyRemembered()) {
+            subChosen = true
+            return
+        }
         if (subChosen) return
         subChosen = true
+        // a subtitle bound into the file (marked default) is always shown
+        val boundEmb = embSubs.firstOrNull { (it.group.getTrackFormat(it.index).selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0 || isBound(it.label) }
+        if (boundEmb != null) {
+            selectEmbedded(boundEmb)
+            return
+        }
         if (!Prefs.subAuto) {
             setTextDisabled(true)
             return
@@ -1181,22 +1251,38 @@ class PlayerActivity : Activity(), Player.Listener {
     /** One button: subtitles ON (last used / best match) or OFF. */
     private fun toggleSubs() {
         if (subMode != 0) {
-            lastSubOn = if (subMode == 1) extIndex else -1
-            setSubOff()
+            pickOff()
             toast("Subtitles OFF")
             return
         }
+        val r = rememberedSub()
         when {
-            lastSubOn in extSubs.indices -> selectExternal(lastSubOn)
-            extSubs.isNotEmpty() -> selectExternal(0)
-            embSubs.isNotEmpty() -> selectEmbedded(embSubs[0])
+            lastSubOn in extSubs.indices -> pickExternal(lastSubOn)
+            r != null && r.startsWith("ext:") && extSubs.any { extKey(it) == r } -> pickExternal(extSubs.indexOfFirst { extKey(it) == r })
+            r != null && r.startsWith("emb:") && embSubs.any { "emb:" + it.label == r } -> pickEmbedded(embSubs.first { "emb:" + it.label == r })
+            extSubs.size + embSubs.size == 1 -> if (extSubs.isNotEmpty()) pickExternal(0) else pickEmbedded(embSubs[0])
+            extSubs.size + embSubs.size > 1 -> {
+                // several: let abang choose which one (only one is shown at a time)
+                val names = extSubs.map { subName(it.label) } + embSubs.map { "In video: ${it.label}" }
+                overlay.showChoice("Turn on which subtitle?", names, 0) { i ->
+                    if (i < extSubs.size) pickExternal(i) else pickEmbedded(embSubs[i - extSubs.size])
+                    toast("Subtitles ON: $subLabel")
+                }
+                return
+            }
             else -> {
-                toast("No subtitle for this video — search online")
-                searchSubsOnline()
+                toast("No subtitle for this video yet")
+                showSubMenu()
                 return
             }
         }
         toast("Subtitles ON: $subLabel")
+    }
+
+    private fun subName(label: String): String = when {
+        label.startsWith("Embedded: ") -> "In video: " + label.removePrefix("Embedded: ")
+        label.startsWith("AI: ") -> label
+        else -> "File: $label"
     }
 
     private fun showSubMenu() {
@@ -1205,14 +1291,14 @@ class PlayerActivity : Activity(), Player.Listener {
         labels.add(if (subMode == 0) "Turn subtitles ON" else "Turn subtitles OFF")
         acts.add { toggleSubs() }
         labels.add("Off")
-        acts.add { setSubOff() }
+        acts.add { pickOff() }
         extSubs.forEachIndexed { i, s ->
-            labels.add("File: ${s.label}")
-            acts.add { selectExternal(i) }
+            labels.add(subName(s.label))
+            acts.add { pickExternal(i) }
         }
         embSubs.forEach { e ->
-            labels.add("Embedded: ${e.label}")
-            acts.add { selectEmbedded(e) }
+            labels.add("In video: ${e.label}")
+            acts.add { pickEmbedded(e) }
         }
         labels.add("Search subtitles online…")
         acts.add { searchSubsOnline() }
@@ -1486,11 +1572,11 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun loadSubFile(f: File) {
         val i = extSubs.indexOfFirst { it.path == f.absolutePath }
         if (i >= 0) {
-            selectExternal(i)
+            pickExternal(i)
             return
         }
         extSubs = extSubs + SubSource(f.name, f.nameWithoutExtension.lowercase(), f.absolutePath, null)
-        selectExternal(extSubs.size - 1)
+        pickExternal(extSubs.size - 1)
     }
 
     private fun pickSubFile() {
@@ -1515,7 +1601,7 @@ class PlayerActivity : Activity(), Player.Listener {
                 }
                 ui.post {
                     extSubs = extSubs + SubSource(name, name.lowercase(), null, bytes)
-                    selectExternal(extSubs.size - 1)
+                    pickExternal(extSubs.size - 1)
                 }
             } catch (e: Exception) {
                 ui.post { toast("Failed to read subtitle file") }
