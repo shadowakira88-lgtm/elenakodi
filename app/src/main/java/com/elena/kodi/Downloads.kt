@@ -1004,14 +1004,15 @@ fun autoSubsScreen(act: MainActivity): ListScreen {
                 "running" -> "Making subtitles… ${j.pct}% · ${j.lines} lines · ${lang(j)} · ${j.model.id}"
                 "queued" -> "Waiting in queue · ${lang(j)} · ${j.model.id}"
                 "done" -> "Done ✔ · ${j.lines} lines · ${j.out.name}"
-                "cancelled" -> "Stopped at ${j.pct}% · ${j.lines} lines kept"
-                "stopped" -> "Interrupted at ${j.pct}% (the app was closed) · ${j.lines} lines kept · Restart to finish"
-                else -> "Failed · ${j.error ?: ""}"
+                "cancelled" -> "Stopped at ${j.pct}% · ${j.lines} lines kept · you can continue"
+                "stopped" -> "Interrupted at ${j.pct}% (the app was closed) · ${j.lines} lines kept · Continue to finish"
+                else -> "Failed · ${j.error ?: ""}" + (if (AutoSubs.canResume(j)) " · ${j.lines} lines kept · you can continue" else "")
             }
             val menu: () -> List<Pair<String, () -> Unit>> = {
                 val l = ArrayList<Pair<String, () -> Unit>>()
                 if (local && File(j.src).isFile) l.add("Play the video (AI subtitles in the Subtitles menu)" to { act.playPaths(listOf(j.src), 0) })
                 if (!j.done) l.add("Stop" to { AutoSubs.cancel(act, j); self?.reload() })
+                if (AutoSubs.canResume(j) && (!local || File(j.src).isFile)) l.add("Continue from ${j.resumeMs / 60000}:${"%02d".format((j.resumeMs / 1000) % 60)} (keeps ${j.lines} lines)" to { AutoSubs.resume(act, j); self?.reload() })
                 if (j.done && j.state != "done" && (!local || File(j.src).isFile)) l.add("Restart from the beginning" to { AutoSubs.restart(act, j); self?.reload() })
                 l.add("Show where the file is" to {
                     act.overlay.showMessage("Subtitle file", "${j.out.absolutePath}\n\n" + (if (j.out.isFile) "${j.out.length() / 1024} KB" else "Not written yet"))

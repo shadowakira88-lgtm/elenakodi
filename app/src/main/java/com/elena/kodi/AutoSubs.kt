@@ -65,12 +65,14 @@ object AutoSubs {
         @Volatile var cancel = false
         @Volatile var lines = 0
         @Volatile var processedMs = 0L
+        /** Audio position (ms) up to which the subtitle file is complete: a stopped job continues from here. */
+        @Volatile var resumeMs = 0L
         /** queued, running, done, error, cancelled, stopped */
         @Volatile var state = "queued"
         var title = ""
 
         fun toJson(): org.json.JSONObject = org.json.JSONObject().put("src", src).put("out", out.absolutePath).put("lang", lang)
-            .put("tr", translate).put("model", model.id).put("pct", pct).put("lines", lines).put("state", state)
+            .put("tr", translate).put("model", model.id).put("pct", pct).put("lines", lines).put("state", state).put("resume", resumeMs)
             .put("err", error ?: "").put("title", title)
     }
 
@@ -94,9 +96,10 @@ object AutoSubs {
                 val j = Job(o.getString("src"), File(o.getString("out")), o.optString("lang", "auto"), o.optBoolean("tr"), m)
                 j.pct = o.optInt("pct")
                 j.lines = o.optInt("lines")
+                j.resumeMs = o.optLong("resume")
                 j.title = o.optString("title")
                 j.error = o.optString("err").ifEmpty { null }
-                // the app was closed while it was working: it can't be resumed, it has to start again
+                // the app was closed while it was working: it can be continued from resumeMs
                 j.state = o.optString("state").let { if (it == "running" || it == "queued") "stopped" else it }
                 j.done = true
                 jobs.add(j)
@@ -140,6 +143,19 @@ object AutoSubs {
         n.title = j.title
         start(ctx, n)
     }
+
+    /** Continue from where it stopped (the finished part of the subtitle file is kept). */
+    fun resume(ctx: Context, j: Job) {
+        jobs.remove(j)
+        val n = Job(j.src, j.out, j.lang, j.translate, j.model)
+        n.title = j.title
+        n.resumeMs = j.resumeMs
+        n.lines = j.lines
+        n.pct = j.pct
+        start(ctx, n)
+    }
+
+    fun canResume(j: Job) = j.done && j.state != "done" && j.resumeMs > 0 && j.out.isFile
 
     fun modelFile(ctx: Context, m: Model) = File(File(ctx.filesDir, "whisper").also { it.mkdirs() }, m.file)
 
@@ -211,9 +227,18 @@ object AutoSubs {
         val srt = StringBuilder()
         var n = 0
         var lastText = ""
+        var from = 0L
         try {
             j.out.parentFile?.mkdirs()
-            decode(j, { chunk, startMs ->
+            if (j.resumeMs > 0 && j.out.isFile) {
+                // continue: keep what is already written
+                val old = j.out.readText()
+                srt.append(old.trimEnd()).append("\n\n")
+                n = old.split("\n\n").count { it.isNotBlank() }
+                j.lines = n
+                from = j.resumeMs
+            } else j.resumeMs = 0
+            decode(j, from, { chunk, startMs ->
                 if (j.cancel) return@decode false
                 // skip near-silent pieces (Whisper invents text there)
                 var e = 0.0
@@ -237,6 +262,8 @@ object AutoSubs {
                     j.lines = n
                 }
                 j.processedMs = startMs + chunk.size / 16L
+                j.resumeMs = j.processedMs
+                save(ctx)
                 true
             })
             if (j.cancel) j.error = "Cancelled"
@@ -249,7 +276,7 @@ object AutoSubs {
     }
 
     /** Audio → 16 kHz mono float pieces of 30 s. */
-    private fun decode(j: Job, onChunk: (FloatArray, Long) -> Boolean) {
+    private fun decode(j: Job, startAtMs: Long, onChunk: (FloatArray, Long) -> Boolean) {
         val ex = MediaExtractor()
         val src = j.src
         if (src.startsWith("/")) ex.setDataSource(src)
@@ -275,6 +302,7 @@ object AutoSubs {
         if (track < 0 || fmt == null) throw Exception("This video has no audio track.")
         val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
         ex.selectTrack(track)
+        if (startAtMs > 0) ex.seekTo(startAtMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         val mime = fmt.getString(MediaFormat.KEY_MIME)!!
         val codec = try {
             // some files declare a tiny max sample size: give the decoder room for big audio frames
@@ -288,8 +316,8 @@ object AutoSubs {
         val chunkLen = 30 * 16000
         var chunk = FloatArray(chunkLen)
         var filled = 0
-        var chunkStart = 0L
-        var outSamples = 0L
+        var chunkStart = startAtMs
+        var outSamples = startAtMs * 16L
         var rate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 48000
         var ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
         var isFloat = false
