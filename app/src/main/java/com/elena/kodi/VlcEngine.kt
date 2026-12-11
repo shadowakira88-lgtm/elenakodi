@@ -33,7 +33,9 @@ import org.videolan.libvlc.interfaces.IVLCVout
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class VlcEngine(ctx: Context, private val headers: Map<String, String>, private val gl: VideoGlView? = null, hw: Boolean = true) :
-    SimpleBasePlayer(Looper.getMainLooper()), IVLCVout.OnNewVideoLayoutListener {
+    SimpleBasePlayer(Looper.getMainLooper()), IVLCVout.OnNewVideoLayoutListener, AltEngine {
+
+    override val engineName = "VLC"
 
     private val ui = Handler(Looper.getMainLooper())
     private val appCtx = ctx.applicationContext
@@ -57,7 +59,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
 
     /** Hardware (MediaCodec) or software (avcodec) video decoding. Some phones' hardware decoders give
      *  grey, smeared blocks on files they don't really support (e.g. 10-bit x265): software is slower but correct. */
-    val hwDecode = hw
+    override val hwDecode = hw
 
     init {
         ErrLog.append(ctx, "[vlc] decoding: " + if (hw) "hardware (MediaCodec)" else "software (FFmpeg) + GPU output")
@@ -187,7 +189,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
     @Volatile private var released = false
 
     /** Take VLC off the GL texture before the GL view is paused/destroyed (else native crash). */
-    fun detachVideo() {
+    override fun detachVideo() {
         if (released) return
         try {
             if (mp.vlcVout.areViewsAttached()) mp.vlcVout.detachViews()
@@ -452,7 +454,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
     }
 
     /** Text for the "Video info" screen. */
-    fun info(): String {
+    override fun info(): String {
         val sb = StringBuilder("Engine: VLC (" + (if (hwDecode) "hardware" else "software") + " decoding)\n")
         if (videoSize.width > 0) sb.append("Video: ${videoSize.width}x${videoSize.height}\n")
         sb.append("Audio tracks: ${(mp.audioTracks ?: emptyArray()).count { it.id != -1 }}\n")

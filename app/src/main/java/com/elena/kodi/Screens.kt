@@ -1355,10 +1355,17 @@ fun systemSettingsScreen(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("VR settings", "vr", "Eye distance, shifts, per-eye calibration, UI size, zoom, 3D format and aspect.", { act.push(vrPanel(act)) }),
         navRow("View settings", "interface", "Shift and zoom the picture without VR. Does not affect VR settings.", { act.push(viewPanel(act)) }),
-        navRow("Player engine: " + listOf("Auto", "ExoPlayer", "VLC")[Prefs.engine.coerceIn(0, 2)], "system",
-            "Auto = fast ExoPlayer, switches to VLC when a video can't be played. VLC = always VLC (plays almost everything, no VR).", {
-                act.overlay.showChoice("Player engine", listOf("Auto (recommended)", "ExoPlayer only", "VLC always"), Prefs.engine) { i ->
+        navRow("Player engine: " + listOf("Auto", "ExoPlayer", "VLC", "mpv")[Prefs.engine.coerceIn(0, 3)], "system",
+            "Auto = ExoPlayer (light on battery), switches to mpv/VLC when a video can't be played. mpv/VLC = always that engine.", {
+                act.overlay.showChoice("Player engine", listOf("Auto (recommended)", "ExoPlayer only", "VLC always", "mpv always"), Prefs.engine) { i ->
                     Prefs.engine = i
+                    act.goHome()
+                }
+            }),
+        navRow("Auto switches to: " + listOf("mpv", "VLC")[Prefs.fallback.coerceIn(0, 1)], "system",
+            "Engine used when ExoPlayer can't play a video (e.g. HEVC 10-bit). mpv = smooth like Kodi; if mpv fails, VLC is tried.", {
+                act.overlay.showChoice("When ExoPlayer can't play a video, use", listOf("mpv (recommended)", "VLC"), Prefs.fallback) { i ->
+                    Prefs.fallback = i
                     act.goHome()
                 }
             }),

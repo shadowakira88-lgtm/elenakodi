@@ -93,6 +93,8 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.videolan.android:libvlc-all:3.6.5")
+    // mpv (libmpv + FFmpeg, like Kodi): smooth software HEVC 10-bit with GPU output
+    implementation("dev.jdtech.mpv:libmpv:0.5.1")
     // FFmpeg audio decoder (AC3 / E-AC3 / DTS / TrueHD ...)
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
 }

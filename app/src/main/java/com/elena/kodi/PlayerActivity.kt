@@ -59,7 +59,10 @@ class PlayerActivity : Activity(), Player.Listener {
 
     private val ui = Handler(Looper.getMainLooper())
     private var player: Player? = null
+    /** A non-ExoPlayer engine is playing (VLC or mpv). */
     private var useVlc = false
+    /** …and it is mpv. */
+    private var useMpv = false
     private var paths: List<String> = emptyList()
 
     private lateinit var gl: VideoGlView
@@ -195,7 +198,8 @@ class PlayerActivity : Activity(), Player.Listener {
             return
         }
         paths = list
-        useVlc = intent.getBooleanExtra("vlc", false) || Prefs.engine == 2 || EngineOnce.take()
+        useVlc = intent.getBooleanExtra("vlc", false) || Prefs.engine == 2 || Prefs.engine == 3 || EngineOnce.take()
+        useMpv = useVlc && (intent.getBooleanExtra("mpv", false) || (Prefs.engine == 3 && !intent.hasExtra("mpv")))
         buildUi()
         initPlayer(index)
         attachAiJob()
@@ -588,6 +592,22 @@ class PlayerActivity : Activity(), Player.Listener {
     // ------------------------------------------------------------ pemain
 
     private fun initPlayer(startIndex: Int) {
+        if (useMpv) {
+            val mp = try {
+                MpvEngine(this, headerMap(paths[startIndex]), gl)
+            } catch (e: Throwable) {
+                ErrLog.append(this, "[mpv] engine failed: $e")
+                toast("mpv engine failed to start, using VLC")
+                useMpv = false
+                null
+            }
+            if (mp != null) {
+                mp.addListener(this)
+                startWith(mp, startIndex)
+                toast("mpv engine")
+                return
+            }
+        }
         if (useVlc) {
             val vp = try {
                 VlcEngine(this, headerMap(paths[startIndex]), gl, vlcHw())
@@ -969,6 +989,12 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        if (useMpv && !switchingEngine) {
+            ErrLog.append(this, "[ui] mpv could not play ${curPath()} — trying VLC")
+            toast("mpv couldn't play this — trying VLC")
+            openAlt(mpv = false)
+            return
+        }
         val url = paths.getOrNull(player?.currentMediaItemIndex ?: 0)?.substringBefore('|') ?: ""
         val host = try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
         val causes = StringBuilder()
@@ -1025,7 +1051,7 @@ class PlayerActivity : Activity(), Player.Listener {
         i.putExtra("title", intent.getStringExtra("title") ?: "")
         i.putStringArrayListExtra("subs", intent.getStringArrayListExtra("subs") ?: arrayListOf())
         i.putExtra("pos", pos)
-        if (Prefs.engine == 2) Prefs.engine = 0
+        if (Prefs.engine == 2 || Prefs.engine == 3) Prefs.engine = 0
         startActivity(i)
         finish()
     }
@@ -1055,12 +1081,16 @@ class PlayerActivity : Activity(), Player.Listener {
         i.putExtra("title", intent.getStringExtra("title") ?: "")
         i.putStringArrayListExtra("subs", ArrayList(subs.distinct()))
         i.putExtra("vlc", true)
+        i.putExtra("mpv", false)
         i.putExtra("pos", pos)
         startActivity(i)
         finish()
     }
 
-    private fun openInVlc(software: Boolean = false) {
+    /** Auto/fallback: mpv unless the fallback engine is set to VLC. */
+    private fun openInVlc(software: Boolean = false) = openAlt(Prefs.fallback == 0, software)
+
+    private fun openAlt(mpv: Boolean, software: Boolean = false) {
         // the error handler and the track check can both ask: only switch once (else two players stay open)
         if (switchingEngine || isFinishing) return
         switchingEngine = true
@@ -1070,8 +1100,9 @@ class PlayerActivity : Activity(), Player.Listener {
         for (s in extSubs) s.path?.let { subs.add(it) }
         subs.addAll(intent.getStringArrayListExtra("subs") ?: arrayListOf())
         saveHistory()
-        if (useVlc) {
-            toast("Already using the VLC engine")
+        if (useVlc && useMpv == mpv) {
+            toast("Already using the ${if (mpv) "mpv" else "VLC"} engine")
+            switchingEngine = false
             return
         }
         val i = Intent(this, PlayerActivity::class.java)
@@ -1080,6 +1111,7 @@ class PlayerActivity : Activity(), Player.Listener {
         i.putExtra("title", intent.getStringExtra("title") ?: "")
         i.putStringArrayListExtra("subs", ArrayList(subs.distinct()))
         i.putExtra("vlc", true)
+        i.putExtra("mpv", mpv)
         if (software) i.putExtra("vlcsw", true)
         i.putExtra("pos", pos)
         startActivity(i)
@@ -1682,11 +1714,15 @@ class PlayerActivity : Activity(), Player.Listener {
                 numberItem("View zoom (VR off)", 50, 150, 5, "%", { Prefs.viewZoom }, { Prefs.viewZoom = it }),
                 numberItem("VR UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
                 actionItem("Subtitles…") { overlay.dismiss(); showSubMenu() },
-                actionItem(if (useVlc) "Engine: VLC (switch to normal)" else "Switch to VLC engine (built-in)") {
+                actionItem(if (useVlc) "Engine: ${if (useMpv) "mpv" else "VLC"} (switch to normal)" else "Switch to mpv engine (built-in)") {
                     overlay.dismiss()
-                    if (useVlc) switchToExo() else openInVlc()
+                    if (useVlc) switchToExo() else openAlt(mpv = true)
                 },
-                *(if (useVlc) arrayOf(actionItem("VLC decoding: " + (if ((player as? VlcEngine)?.hwDecode != false) "Hardware" else "Software") + " (tap to switch)") {
+                actionItem(if (useMpv) "Switch to VLC engine" else if (useVlc) "Switch to mpv engine" else "Switch to VLC engine (built-in)") {
+                    overlay.dismiss()
+                    openAlt(mpv = useVlc && !useMpv)
+                },
+                *(if (useVlc && !useMpv) arrayOf(actionItem("VLC decoding: " + (if ((player as? VlcEngine)?.hwDecode != false) "Hardware" else "Software") + " (tap to switch)") {
                     overlay.dismiss()
                     val v = player as? VlcEngine ?: return@actionItem
                     val hw = !v.hwDecode
@@ -1707,7 +1743,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val a = (p as? ExoPlayer)?.audioFormat
         val sb = StringBuilder()
         sb.append("File: ").append(curPath() ?: "").append('\n')
-        if (p is VlcEngine) sb.append(p.info())
+        if (p is AltEngine) sb.append(p.info())
         else sb.append("Engine: ExoPlayer\n")
         if (v != null) {
             sb.append("Video: ${v.width}x${v.height} ${codecName(v.sampleMimeType)}")
@@ -1852,13 +1888,13 @@ class PlayerActivity : Activity(), Player.Listener {
     override fun onPause() {
         saveHistory()
         player?.pause()
-        val v = player as? VlcEngine
-        if (v != null) {
+        val v = player as? AltEngine
+        if (v != null && player != null) {
             if (isFinishing) {
                 // free VLC while its video texture still exists
                 ui.removeCallbacksAndMessages(null)
                 player?.removeListener(this)
-                v.release()
+                player?.release()
                 player = null
             } else v.detachVideo()
         }

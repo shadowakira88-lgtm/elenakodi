@@ -52,7 +52,8 @@ object Prefs {
     var downloadDir by StrPref("downloadDir", "")
     var dnsOn by BoolPref("dnsOn", false)
     var vlcDec by IntPref("vlcDec", 0) // 0 auto, 1 hardware, 2 software
-    var engine by IntPref("engine", 0) // 0 auto (ExoPlayer, VLC when it fails), 1 ExoPlayer only, 2 VLC always
+    var engine by IntPref("engine", 0) // 0 auto (ExoPlayer, mpv/VLC when it fails), 1 ExoPlayer only, 2 VLC always, 3 mpv always
+    var fallback by IntPref("fallback", 0) // engine Auto switches to: 0 mpv, 1 VLC
     var dnsPreset by StrPref("dnsPreset", "opendns")
     var dnsCustom by StrPref("dnsCustom", "")
     var dnsDoh by BoolPref("dnsDoh", true)
