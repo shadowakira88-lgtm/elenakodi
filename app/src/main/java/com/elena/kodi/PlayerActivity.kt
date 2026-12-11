@@ -532,7 +532,7 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun initPlayer(startIndex: Int) {
         if (useVlc) {
             val vp = try {
-                VlcEngine(this, headerMap(paths[startIndex]), gl)
+                VlcEngine(this, headerMap(paths[startIndex]), gl, vlcHw())
             } catch (e: Throwable) {
                 ErrLog.append(this, "[vlc] engine failed: $e")
                 toast("VLC engine failed to start, using the normal engine")
@@ -883,7 +883,7 @@ class PlayerActivity : Activity(), Player.Listener {
         val what = if (videoBad) "video" else "audio"
         ErrLog.append(this, "[ui] ExoPlayer cannot decode the $what of ${curPath()} — switching to VLC")
         toast("This phone can't decode the $what here — switching to VLC")
-        ui.post { openInVlc() }
+        ui.post { openInVlc(software = videoBad) }
         return true
     }
 
@@ -973,7 +973,14 @@ class PlayerActivity : Activity(), Player.Listener {
     /** Continue the same video in the VLC engine (same position, same subtitle list). */
     @Volatile private var switchingEngine = false
 
-    private fun openInVlc() {
+    /** Auto: hardware, unless we came to VLC because the phone's hardware can't decode this video. */
+    private fun vlcHw(): Boolean = when (Prefs.vlcDec) {
+        1 -> true
+        2 -> false
+        else -> !intent.getBooleanExtra("vlcsw", false)
+    }
+
+    private fun openInVlc(software: Boolean = false) {
         // the error handler and the track check can both ask: only switch once (else two players stay open)
         if (switchingEngine || isFinishing) return
         switchingEngine = true
@@ -993,6 +1000,7 @@ class PlayerActivity : Activity(), Player.Listener {
         i.putExtra("title", intent.getStringExtra("title") ?: "")
         i.putStringArrayListExtra("subs", ArrayList(subs.distinct()))
         i.putExtra("vlc", true)
+        if (software) i.putExtra("vlcsw", true)
         i.putExtra("pos", pos)
         startActivity(i)
         finish()
@@ -1541,6 +1549,14 @@ class PlayerActivity : Activity(), Player.Listener {
                     overlay.dismiss()
                     if (useVlc) switchToExo() else openInVlc()
                 },
+                *(if (useVlc) arrayOf(actionItem("VLC decoding: " + (if ((player as? VlcEngine)?.hwDecode != false) "Hardware" else "Software") + " (tap to switch)") {
+                    overlay.dismiss()
+                    val v = player as? VlcEngine ?: return@actionItem
+                    val hw = !v.hwDecode
+                    Prefs.vlcDec = if (hw) 1 else 2
+                    v.setDecoder(hw)
+                    toast(if (hw) "VLC: hardware decoding" else "VLC: software decoding (fixes grey blocks, uses more battery)")
+                }) else emptyArray()),
                 actionItem("Audio…") { overlay.dismiss(); showAudioMenu() },
                 actionItem("Video info…") { overlay.dismiss(); showInfo() },
                 actionItem("Send log to Elena") { overlay.dismiss(); ErrLog.share(this) }

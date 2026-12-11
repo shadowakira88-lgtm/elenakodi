@@ -32,7 +32,7 @@ import org.videolan.libvlc.interfaces.IVLCVout
  * so VR mode renders it for both eyes.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class VlcEngine(ctx: Context, private val headers: Map<String, String>, private val gl: VideoGlView? = null) :
+class VlcEngine(ctx: Context, private val headers: Map<String, String>, private val gl: VideoGlView? = null, hw: Boolean = true) :
     SimpleBasePlayer(Looper.getMainLooper()), IVLCVout.OnNewVideoLayoutListener {
 
     private val ui = Handler(Looper.getMainLooper())
@@ -47,6 +47,18 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
         )
     )
     private val mp = MediaPlayer(lib)
+
+    /** Hardware (MediaCodec) or software (avcodec) video decoding. Some phones' hardware decoders give
+     *  grey, smeared blocks on files they don't really support (e.g. 10-bit x265): software is slower but correct. */
+    var hwDecode = hw
+        private set
+
+    fun setDecoder(hw: Boolean) {
+        if (hw == hwDecode) return
+        hwDecode = hw
+        val pos = if (pendingSeek > 0 && mp.time <= 0) pendingSeek else mp.time.coerceAtLeast(0)
+        load(pos)
+    }
     private var items: List<MediaItem> = emptyList()
     private var index = 0
     private var playWhenReady = false
@@ -227,7 +239,12 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
                 "referer" -> m.addOption(":http-referrer=$v")
             }
         }
-        m.setHWDecoderEnabled(true, false)
+        m.setHWDecoderEnabled(hwDecode, false)
+        if (!hwDecode) {
+            // software: use every core, and skip only the in-loop filter of non-reference frames to keep up
+            m.addOption(":avcodec-threads=0")
+            m.addOption(":avcodec-skiploopfilter=1")
+        }
         mp.setMedia(m)
         m.release()
         error = null
@@ -396,7 +413,7 @@ class VlcEngine(ctx: Context, private val headers: Map<String, String>, private 
 
     /** Text for the "Video info" screen. */
     fun info(): String {
-        val sb = StringBuilder("Engine: VLC\n")
+        val sb = StringBuilder("Engine: VLC (" + (if (hwDecode) "hardware" else "software") + " decoding)\n")
         if (videoSize.width > 0) sb.append("Video: ${videoSize.width}x${videoSize.height}\n")
         sb.append("Audio tracks: ${(mp.audioTracks ?: emptyArray()).count { it.id != -1 }}\n")
         sb.append("Subtitle tracks: ${(mp.spuTracks ?: emptyArray()).count { it.id != -1 }}\n")
