@@ -141,6 +141,7 @@ class PlayerActivity : Activity(), Player.Listener {
         useVlc = intent.getBooleanExtra("vlc", false) || Prefs.engine == 2 || EngineOnce.take()
         buildUi()
         initPlayer(index)
+        attachAiJob()
         applyAll()
     }
 
@@ -1217,8 +1218,14 @@ class PlayerActivity : Activity(), Player.Listener {
         acts.add { searchSubsOnline() }
         labels.add("Load subtitle from file…")
         acts.add { browseSubFiles(null) }
-        val aj = AutoSubs.job
-        labels.add(if (aj != null && !aj.done) "AI subtitles: ${aj.pct}% (${aj.lines} lines) — stop?" else "Generate subtitles from audio (AI)…")
+        val aj = aiJobHere()
+        labels.add(
+            when {
+                aj?.state == "running" -> "AI subtitles: ${aj.pct}% (${aj.lines} lines) — stop?"
+                aj?.state == "queued" -> "AI subtitles: waiting in queue — stop?"
+                else -> "Generate subtitles from audio (AI)…"
+            }
+        )
         acts.add { autoSubsMenu() }
         val local = curPath()?.let { cleanUrl(it) }?.takeIf { it.startsWith("/") }
         if (Prefs.subBind && local != null && subMode == 1 && cues.isNotEmpty()) {
@@ -1324,14 +1331,33 @@ class PlayerActivity : Activity(), Player.Listener {
     // ------------------------------------------------------------ AI subtitles (Whisper, on the phone)
 
     private var aiOut: File? = null
+    private var aiJob: AutoSubs.Job? = null
+
+    /** An unfinished AI-subtitle job for the video on screen. */
+    private fun aiJobHere(): AutoSubs.Job? {
+        AutoSubs.load(this)
+        val p = curPath() ?: return null
+        val cp = cleanUrl(p)
+        return AutoSubs.jobs.lastOrNull { !it.done && (it.src == cp || it.src == p) }
+    }
+
+    /** Back in a video whose subtitles are still being made: show them as they come. */
+    private fun attachAiJob() {
+        val j = aiJobHere() ?: return
+        aiJob = j
+        aiOut = j.out
+        ui.removeCallbacks(aiTick)
+        ui.postDelayed(aiTick, 3000)
+    }
 
     private fun autoSubsMenu() {
-        val running = AutoSubs.job
-        if (running != null && !running.done) {
+        val running = aiJobHere()
+        if (running != null) {
             overlay.showChoice(
-                "Making subtitles: ${running.pct}% · ${running.lines} lines",
-                listOf("Keep going", "Stop"), 0
-            ) { if (it == 1) running.cancel = true }
+                if (running.state == "queued") "AI subtitles: waiting for the one before to finish"
+                else "Making subtitles: ${running.pct}% · ${running.lines} lines",
+                listOf("Keep going (also runs after you close the video)", "Stop"), 0
+            ) { if (it == 1) AutoSubs.cancel(this, running) }
             return
         }
         val path = curPath() ?: return
@@ -1374,13 +1400,18 @@ class PlayerActivity : Activity(), Player.Listener {
             File(File(getExternalFilesDir(null) ?: filesDir, "subs").also { it.mkdirs() }, "$base.$tag.srt")
         }
         val j = AutoSubs.Job(if (cp.startsWith("/")) cp else path, out, lang, translate, m)
+        j.title = intent.getStringExtra("title")?.takeIf { it.isNotBlank() } ?: if (cp.startsWith("/")) File(cp).nameWithoutExtension else out.nameWithoutExtension
+        val waiting = AutoSubs.active().size
         AutoSubs.start(this, j)
         aiOut = out
+        aiJob = j
         overlay.showMessage(
             "AI subtitles started",
             "The phone is listening to the audio and writing subtitles (${m.label.substringBefore(" —")}).\n\n" +
                 "Keep watching: they appear automatically as soon as the first part is ready, and fill in as it goes. " +
-                "It keeps running in the background (see the notification).\n\nSaved as: ${out.name}"
+                "It keeps running in the background, even after you close the video. Progress: Downloads → Auto-generated subtitles." +
+                (if (waiting > 0) "\n\n$waiting other video(s) first, this one waits its turn." else "") +
+                "\n\nSaved as: ${out.name}"
         )
         ui.postDelayed(aiTick, 5000)
     }
@@ -1388,7 +1419,7 @@ class PlayerActivity : Activity(), Player.Listener {
     /** While AI subtitles are being written: add them to the list, select them, and reload as the file grows. */
     private val aiTick = object : Runnable {
         override fun run() {
-            val j = AutoSubs.job ?: return
+            val j = aiJob ?: return
             val out = aiOut ?: return
             if (isFinishing) return
             if (j.lines > 0) {

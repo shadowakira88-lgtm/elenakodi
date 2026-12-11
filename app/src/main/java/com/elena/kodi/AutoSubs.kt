@@ -65,9 +65,81 @@ object AutoSubs {
         @Volatile var cancel = false
         @Volatile var lines = 0
         @Volatile var processedMs = 0L
+        /** queued, running, done, error, cancelled, stopped */
+        @Volatile var state = "queued"
+        var title = ""
+
+        fun toJson(): org.json.JSONObject = org.json.JSONObject().put("src", src).put("out", out.absolutePath).put("lang", lang)
+            .put("tr", translate).put("model", model.id).put("pct", pct).put("lines", lines).put("state", state)
+            .put("err", error ?: "").put("title", title)
     }
 
+    /** The job being worked on right now. */
     @Volatile var job: Job? = null
+
+    /** Every job (queue + history), newest last. Kept in a file so finished ones still show after a restart. */
+    val jobs = java.util.concurrent.CopyOnWriteArrayList<Job>()
+    private var loaded = false
+
+    private fun store(ctx: Context) = File(ctx.filesDir, "autosubs.json")
+
+    @Synchronized fun load(ctx: Context) {
+        if (loaded) return
+        loaded = true
+        try {
+            val a = org.json.JSONArray(store(ctx).readText())
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val m = MODELS.firstOrNull { it.id == o.optString("model") } ?: MODELS[1]
+                val j = Job(o.getString("src"), File(o.getString("out")), o.optString("lang", "auto"), o.optBoolean("tr"), m)
+                j.pct = o.optInt("pct")
+                j.lines = o.optInt("lines")
+                j.title = o.optString("title")
+                j.error = o.optString("err").ifEmpty { null }
+                // the app was closed while it was working: it can't be resumed, it has to start again
+                j.state = o.optString("state").let { if (it == "running" || it == "queued") "stopped" else it }
+                j.done = true
+                jobs.add(j)
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    @Synchronized fun save(ctx: Context) {
+        try {
+            val a = org.json.JSONArray()
+            for (j in jobs.toList().takeLast(50)) a.put(j.toJson())
+            store(ctx).writeText(a.toString())
+        } catch (e: Exception) {
+        }
+    }
+
+    fun active(): List<Job> = jobs.filter { it.state == "queued" || it.state == "running" }
+
+    fun cancel(ctx: Context, j: Job) {
+        j.cancel = true
+        if (j.state == "queued") {
+            j.state = "cancelled"
+            j.error = "Cancelled"
+            j.done = true
+        }
+        save(ctx)
+    }
+
+    fun remove(ctx: Context, j: Job, deleteFile: Boolean) {
+        if (!j.done) cancel(ctx, j)
+        jobs.remove(j)
+        if (deleteFile) j.out.delete()
+        save(ctx)
+    }
+
+    /** Same settings, from the beginning. */
+    fun restart(ctx: Context, j: Job) {
+        jobs.remove(j)
+        val n = Job(j.src, j.out, j.lang, j.translate, j.model)
+        n.title = j.title
+        start(ctx, n)
+    }
 
     fun modelFile(ctx: Context, m: Model) = File(File(ctx.filesDir, "whisper").also { it.mkdirs() }, m.file)
 
@@ -105,7 +177,12 @@ object AutoSubs {
     }
 
     fun start(ctx: Context, j: Job) {
-        job = j
+        load(ctx)
+        // the same video again: replace its old entry
+        jobs.filter { it.src == j.src && it.out.absolutePath == j.out.absolutePath && it.done }.forEach { jobs.remove(it) }
+        j.state = "queued"
+        jobs.add(j)
+        save(ctx)
         val i = Intent(ctx, AutoSubsService::class.java)
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
     }
@@ -305,47 +382,77 @@ class AutoSubsService : Service() {
         return b.build()
     }
 
+    @Volatile private var working = false
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val j = AutoSubs.job
         val n = note("Starting…", 0, true)
         if (Build.VERSION.SDK_INT >= 29) startForeground(78, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(78, n)
-        if (j == null || j.done) {
+        if (working) return START_NOT_STICKY
+        if (AutoSubs.jobs.none { it.state == "queued" }) {
             stopSelf()
             return START_NOT_STICKY
         }
+        working = true
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        val ticker = Thread {
-            while (!j.done) {
-                nm.notify(78, note("${j.pct}% · ${j.lines} lines · ${j.out.name}", j.pct, true))
-                try {
-                    Thread.sleep(2000)
-                } catch (e: InterruptedException) {
-                    break
-                }
-            }
-        }
-        ticker.start()
         Thread {
             val wl = (getSystemService(POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "elenakodi:subs")
             try {
-                wl.acquire(4 * 60 * 60 * 1000L)
+                wl.acquire(8 * 60 * 60 * 1000L)
             } catch (e: Exception) {
             }
             try {
-                AutoSubs.run(this, j)
+                while (true) {
+                    val j = AutoSubs.jobs.firstOrNull { it.state == "queued" } ?: break
+                    AutoSubs.job = j
+                    j.state = "running"
+                    AutoSubs.save(this)
+                    val ticker = Thread {
+                        var k = 0
+                        while (!j.done) {
+                            val left = AutoSubs.jobs.count { it.state == "queued" }
+                            nm.notify(78, note("${j.pct}% · ${j.lines} lines · ${j.out.name}" + (if (left > 0) " · $left waiting" else ""), j.pct, true))
+                            if (++k % 5 == 0) AutoSubs.save(this)
+                            try {
+                                Thread.sleep(2000)
+                            } catch (e: InterruptedException) {
+                                break
+                            }
+                        }
+                    }
+                    ticker.start()
+                    try {
+                        AutoSubs.run(this, j)
+                    } catch (e: Throwable) {
+                        if (j.error == null) j.error = e.message ?: e.toString()
+                    }
+                    j.state = when {
+                        j.error == "Cancelled" -> "cancelled"
+                        j.error != null -> "error"
+                        else -> "done"
+                    }
+                    if (j.error == null) j.pct = 100
+                    j.done = true
+                    ticker.interrupt()
+                    AutoSubs.save(this)
+                    if (j.error != "Cancelled") {
+                        nm.notify(79, note(j.error?.let { "Failed: $it" } ?: "Done: ${j.lines} lines · ${j.out.name}", 100, false))
+                    }
+                    if (j.error != null && j.error != "Cancelled") ErrLog.append(this, "[autosubs] ${j.error}")
+                }
             } finally {
-                if (j.error == null) j.pct = 100
-                j.done = true
+                working = false
+                if (AutoSubs.jobs.any { it.state == "queued" }) {
+                    // one was added just as the last finished
+                    val i = Intent(this, AutoSubsService::class.java)
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                }
                 try {
                     if (wl.isHeld) wl.release()
                 } catch (e: Exception) {
                 }
-                ticker.interrupt()
                 @Suppress("DEPRECATION")
                 stopForeground(true)
-                nm.notify(79, note(j.error?.let { "Failed: $it" } ?: "Done: ${j.lines} lines · ${j.out.name}", 100, false))
-                if (j.error != null) ErrLog.append(this, "[autosubs] ${j.error}")
                 stopSelf()
             }
         }.start()

@@ -848,6 +848,23 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                 }
             }
         })
+        AutoSubs.load(act)
+        if (AutoSubs.jobs.isNotEmpty()) {
+            val act0 = AutoSubs.active()
+            val run = act0.firstOrNull { it.state == "running" }
+            out.add(
+                Entry(
+                    title = "📁 Auto-generated subtitles",
+                    sub = when {
+                        run != null -> "Making: ${run.title} · ${run.pct}%" + (if (act0.size > 1) " · ${act0.size - 1} waiting" else "")
+                        else -> "${AutoSubs.jobs.size} item(s) · nothing running"
+                    },
+                    right = run?.let { "${it.pct}%" } ?: "",
+                    progress = (run?.pct ?: 0) / 100f
+                ) { act.push(autoSubsScreen(act)) }
+            )
+        }
+        val fixed = out.size
         for (j in Downloads.list().reversed()) {
             val pct = if (j.size > 0) (j.done * 100 / j.size).toInt() else 0
             if (j.subsOnly) {
@@ -953,13 +970,81 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                 }
             )
         }
-        if (out.size == 1) out.add(Entry("No downloads yet", "Long-press a torrent stream (or press Menu) and choose Download") {})
+        if (out.size == fixed) out.add(Entry("No downloads yet", "Long-press a torrent stream (or press Menu) and choose Download") {})
         out
     }
     self = s
     val tick = object : Runnable {
         override fun run() {
-            if (act.current() === s && !act.overlay.isOpen && Downloads.list().any { it.state == "active" }) s.reload()
+            if (act.current() === s && !act.overlay.isOpen && (Downloads.list().any { it.state == "active" } || AutoSubs.active().isNotEmpty())) s.reload()
+            if (act.current() === s) act.ui.postDelayed(this, 2000)
+        }
+    }
+    s.onShown = { act.ui.postDelayed(tick, 2000) }
+    return s
+}
+
+
+/** Downloads → Auto-generated subtitles: every AI subtitle job with its progress. */
+fun autoSubsScreen(act: MainActivity): ListScreen {
+    var self: ListScreen? = null
+    val s = ListScreen(act, "Auto-generated subtitles") {
+        AutoSubs.load(act)
+        val out = ArrayList<Entry>()
+        val list = AutoSubs.jobs.toList()
+        // running first, then waiting, then the rest newest first
+        val order = list.filter { it.state == "running" } + list.filter { it.state == "queued" } +
+            list.filter { it.state != "running" && it.state != "queued" }.reversed()
+        val lang: (AutoSubs.Job) -> String = { j ->
+            if (j.translate) "→ English" else AutoSubs.LANGS.firstOrNull { it.first == j.lang }?.second ?: j.lang
+        }
+        for (j in order) {
+            val local = j.src.startsWith("/")
+            val sub = when (j.state) {
+                "running" -> "Making subtitles… ${j.pct}% · ${j.lines} lines · ${lang(j)} · ${j.model.id}"
+                "queued" -> "Waiting in queue · ${lang(j)} · ${j.model.id}"
+                "done" -> "Done ✔ · ${j.lines} lines · ${j.out.name}"
+                "cancelled" -> "Stopped at ${j.pct}% · ${j.lines} lines kept"
+                "stopped" -> "Interrupted at ${j.pct}% (the app was closed) · ${j.lines} lines kept · Restart to finish"
+                else -> "Failed · ${j.error ?: ""}"
+            }
+            val menu: () -> List<Pair<String, () -> Unit>> = {
+                val l = ArrayList<Pair<String, () -> Unit>>()
+                if (local && File(j.src).isFile) l.add("Play the video (AI subtitles in the Subtitles menu)" to { act.playPaths(listOf(j.src), 0) })
+                if (!j.done) l.add("Stop" to { AutoSubs.cancel(act, j); self?.reload() })
+                if (j.done && j.state != "done" && (!local || File(j.src).isFile)) l.add("Restart from the beginning" to { AutoSubs.restart(act, j); self?.reload() })
+                l.add("Show where the file is" to {
+                    act.overlay.showMessage("Subtitle file", "${j.out.absolutePath}\n\n" + (if (j.out.isFile) "${j.out.length() / 1024} KB" else "Not written yet"))
+                })
+                l.add("Remove from list (keep subtitle file)" to { AutoSubs.remove(act, j, false); self?.reload() })
+                l.add("Remove and delete the subtitle file" to { AutoSubs.remove(act, j, true); self?.reload() })
+                l
+            }
+            out.add(
+                Entry(
+                    title = j.title.ifEmpty { j.out.nameWithoutExtension },
+                    sub = sub,
+                    right = when (j.state) {
+                        "running" -> "${j.pct}%"
+                        "queued" -> "waiting"
+                        "done" -> "✔"
+                        else -> ""
+                    },
+                    progress = if (j.state == "running" || j.state == "cancelled" || j.state == "stopped") j.pct / 100f else 0f,
+                    menu = menu
+                ) {
+                    val items = menu()
+                    act.overlay.showChoice(j.title.ifEmpty { j.out.name }, items.map { it.first }, 0) { i -> items[i].second() }
+                }
+            )
+        }
+        if (out.isEmpty()) out.add(Entry("Nothing here yet", "In the player: Subtitles → Generate subtitles from audio (AI)") {})
+        out
+    }
+    self = s
+    val tick = object : Runnable {
+        override fun run() {
+            if (act.current() === s && !act.overlay.isOpen && AutoSubs.active().isNotEmpty()) s.reload()
             if (act.current() === s) act.ui.postDelayed(this, 2000)
         }
     }
