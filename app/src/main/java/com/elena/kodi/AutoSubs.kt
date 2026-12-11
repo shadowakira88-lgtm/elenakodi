@@ -242,6 +242,7 @@ object AutoSubs {
             if (j.cancel) j.error = "Cancelled"
         } catch (e: Throwable) {
             j.error = e.message ?: e.toString()
+            ErrLog.append(ctx, "[autosubs] ${j.src}: " + android.util.Log.getStackTraceString(e).lines().take(6).joinToString(" | "))
         } finally {
             Whisper.nFree(model)
         }
@@ -276,6 +277,9 @@ object AutoSubs {
         ex.selectTrack(track)
         val mime = fmt.getString(MediaFormat.KEY_MIME)!!
         val codec = try {
+            // some files declare a tiny max sample size: give the decoder room for big audio frames
+            val need = if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
+            fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(need, 1 shl 20))
             MediaCodec.createDecoderByType(mime).also { it.configure(fmt, null, null, 0) }
         } catch (e: Exception) {
             throw Exception("This phone cannot decode this audio ($mime). Try another video version.")
@@ -293,6 +297,9 @@ object AutoSubs {
         var accN = 0
         var phase = 0.0
         val info = MediaCodec.BufferInfo()
+        // read each sample into our own big buffer first: MediaExtractor throws a bare
+        // IllegalArgumentException when the decoder's input buffer is too small
+        var tmp = java.nio.ByteBuffer.allocateDirect(1 shl 21)
         var inEos = false
         var stop = false
         try {
@@ -301,11 +308,22 @@ object AutoSubs {
                     val ii = codec.dequeueInputBuffer(10_000)
                     if (ii >= 0) {
                         val b = codec.getInputBuffer(ii)!!
-                        val n = ex.readSampleData(b, 0)
+                        val want = ex.sampleSize
+                        if (want > tmp.capacity()) tmp = java.nio.ByteBuffer.allocateDirect(want.toInt() + 4096)
+                        tmp.clear()
+                        val n = if (want < 0 && ex.sampleTrackIndex < 0) -1 else ex.readSampleData(tmp, 0)
                         if (n < 0) {
                             codec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inEos = true
+                        } else if (n > b.capacity()) {
+                            // still too big for this decoder: skip the frame (a few ms of audio)
+                            codec.queueInputBuffer(ii, 0, 0, ex.sampleTime, 0)
+                            ex.advance()
                         } else {
+                            tmp.position(0)
+                            tmp.limit(n)
+                            b.clear()
+                            b.put(tmp)
                             codec.queueInputBuffer(ii, 0, n, ex.sampleTime, 0)
                             ex.advance()
                         }
