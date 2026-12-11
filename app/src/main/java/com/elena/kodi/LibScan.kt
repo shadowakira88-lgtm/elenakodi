@@ -13,7 +13,6 @@ import java.io.File
  * Files on the phone are never renamed: only the names shown in the app change.
  */
 object LibScan {
-    private const val CM = "https://v3-cinemeta.strem.io"
 
     /** One matched file. type = "movie" or "series"; s/e only for series. id = "" when nothing was found. */
     class Match(val id: String, val type: String, val s: Int, val e: Int, val query: String, val mod: Long)
@@ -22,6 +21,8 @@ object LibScan {
     /** "type|normalized title" -> id the user picked with Fix match ("-" = leave unmatched) */
     private val fixes = HashMap<String, String>()
     private val metas = HashMap<String, JSONObject>()
+    /** Folders the user set with "Set content": path -> (kind "movie"/"tv", provider id) */
+    private val dirs = HashMap<String, Pair<String, String>>()
     private var loaded = false
 
     private fun store(ctx: android.content.Context) = File(ctx.filesDir, "library.json")
@@ -30,8 +31,14 @@ object LibScan {
     @Synchronized fun load(ctx: android.content.Context) {
         if (loaded) return
         loaded = true
+        Providers.load(ctx)
         try {
             val j = JSONObject(store(ctx).readText())
+            val dd = j.optJSONObject("dirs") ?: JSONObject()
+            for (k in dd.keys()) {
+                val o = dd.getJSONObject(k)
+                dirs[k] = Pair(o.optString("kind"), o.optString("prov", "cinemeta"))
+            }
             val f = j.optJSONObject("files") ?: JSONObject()
             for (k in f.keys()) {
                 val o = f.getJSONObject(k)
@@ -49,9 +56,34 @@ object LibScan {
             for ((k, m) in files) f.put(k, JSONObject().put("id", m.id).put("type", m.type).put("s", m.s).put("e", m.e).put("q", m.query).put("mod", m.mod))
             val x = JSONObject()
             for ((k, v) in fixes) x.put(k, v)
-            store(ctx).writeText(JSONObject().put("files", f).put("fix", x).toString())
+            val dd = JSONObject()
+            for ((k, v) in dirs) dd.put(k, JSONObject().put("kind", v.first).put("prov", v.second))
+            store(ctx).writeText(JSONObject().put("files", f).put("fix", x).put("dirs", dd).toString())
         } catch (e: Exception) {
         }
+    }
+
+    /** The "Set content" of this folder or the nearest folder above it, or null. */
+    @Synchronized fun dirSetting(ctx: android.content.Context, path: String): Pair<String, String>? {
+        load(ctx)
+        var p: String? = path.trimEnd('/')
+        while (!p.isNullOrEmpty()) {
+            dirs[p]?.let { return it }
+            p = File(p).parent
+        }
+        return null
+    }
+
+    fun providerFor(ctx: android.content.Context, dir: String): String = dirSetting(ctx, dir)?.second ?: Providers.defaultId()
+
+    /** kind = "movie" / "tv", or "" to go back to a plain file list. Matches below the folder are forgotten. */
+    fun setDir(ctx: android.content.Context, path: String, kind: String, prov: String) {
+        load(ctx)
+        val p = path.trimEnd('/')
+        synchronized(this) {
+            if (kind.isEmpty()) dirs.remove(p) else dirs[p] = Pair(kind, prov)
+        }
+        forget(ctx, p)
     }
 
     @Synchronized fun match(path: String): Match? = files[path]
@@ -84,21 +116,13 @@ object LibScan {
 
     class Hit(val id: String, val name: String, val year: String, val poster: String)
 
-    fun search(type: String, q: String): List<Hit> {
-        val t = Net.get("$CM/catalog/$type/top/search=${enc(q)}.json", 20000) ?: return emptyList()
-        val a = try {
-            JSONObject(t).optJSONArray("metas") ?: JSONArray()
+    fun search(type: String, q: String, provider: String = Providers.defaultId()): List<Hit> {
+        val p = Providers.byId(provider) ?: return emptyList()
+        return try {
+            p.search(type, q, p.key)
         } catch (e: Exception) {
-            JSONArray()
+            emptyList()
         }
-        val out = ArrayList<Hit>()
-        for (i in 0 until a.length()) {
-            val o = a.getJSONObject(i)
-            val id = o.optString("imdb_id", o.optString("id"))
-            if (id.isEmpty()) continue
-            out.add(Hit(id, o.optString("name"), o.optString("releaseInfo", o.optString("year")).take(4), o.optString("poster")))
-        }
-        return out
     }
 
     private fun best(hits: List<Hit>, q: String, year: String): Hit? {
@@ -123,7 +147,7 @@ object LibScan {
 
     /** Full details (episodes, trailers…), cached on disk for a week. */
     fun meta(ctx: android.content.Context, type: String, id: String, fresh: Boolean = false): JSONObject? {
-        val key = "${type}_$id"
+        val key = "${type}_$id".replace(Regex("[^A-Za-z0-9_.-]"), "_")
         synchronized(this) { if (!fresh) metas[key]?.let { return it } }
         val f = File(metaDir(ctx), "$key.json")
         if (!fresh && f.isFile && System.currentTimeMillis() - f.lastModified() < 7L * 24 * 3600 * 1000) {
@@ -134,9 +158,10 @@ object LibScan {
             } catch (e: Exception) {
             }
         }
-        val t = Net.get("$CM/meta/$type/$id.json", 20000)
+        val (pid, raw) = Providers.split(id)
+        val p = Providers.byId(pid)
         val m = try {
-            t?.let { JSONObject(it).optJSONObject("meta") }
+            p?.meta(type, raw, p.key)
         } catch (e: Exception) {
             null
         }
@@ -154,7 +179,7 @@ object LibScan {
     }
 
     fun cachedMeta(ctx: android.content.Context, type: String, id: String): JSONObject? {
-        val key = "${type}_$id"
+        val key = "${type}_$id".replace(Regex("[^A-Za-z0-9_.-]"), "_")
         synchronized(this) { metas[key]?.let { return it } }
         val f = File(metaDir(ctx), "$key.json")
         return try {
@@ -180,6 +205,7 @@ object LibScan {
         if (todo.isEmpty()) return 0
         // one lookup per title, not per file
         val cache = HashMap<String, String>()
+        val prov = providerFor(ctx, dir)
         var n = 0
         for (v in todo) {
             progress(++n, todo.size)
@@ -189,7 +215,7 @@ object LibScan {
             val (title, year) = if (ep != null) Pair(ep.first, "") else Meta.clean(f.nameWithoutExtension)
             val fk = "$type|${norm(title)}"
             val id = synchronized(this) { fixes[fk] } ?: cache.getOrPut(fk) {
-                best(search(type, title), title, year)?.id ?: ""
+                best(search(type, title, prov), title, year)?.id ?: ""
             }
             val realId = if (id == "-") "" else id
             if (realId.isNotEmpty()) meta(ctx, type, realId, force)

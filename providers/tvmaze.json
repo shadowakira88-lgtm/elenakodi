@@ -1,0 +1,38 @@
+{
+  "id": "tvmaze",
+  "name": "TVmaze (TV shows)",
+  "desc": "Free TV show data with full episode lists.",
+  "needsKey": false,
+  "types": {
+    "series": {
+      "search": {
+        "url": "https://api.tvmaze.com/search/shows?q={q}",
+        "list": "",
+        "id": "show.id",
+        "name": "show.name",
+        "year": "show.premiered",
+        "poster": "show.image.medium"
+      },
+      "meta": {
+        "url": "https://api.tvmaze.com/shows/{id}?embed=episodes",
+        "name": "name",
+        "poster": "image.original",
+        "background": "image.original",
+        "description": "summary",
+        "releaseInfo": "premiered",
+        "imdbRating": "rating.average",
+        "genres": "genres",
+        "runtime": "runtime",
+        "episodes": {
+          "list": "_embedded.episodes",
+          "season": "season",
+          "episode": "number",
+          "name": "name",
+          "overview": "summary",
+          "thumbnail": "image.medium",
+          "released": "airdate"
+        }
+      }
+    }
+  }
+}

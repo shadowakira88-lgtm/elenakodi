@@ -19,11 +19,11 @@ private fun resume(path: String): Pair<String, Float> {
 }
 
 /** Search again and let abang pick the right title (applies to the whole show / every copy of the movie). */
-fun libFixMatch(act: MainActivity, type: String, query: String, done: () -> Unit) {
+fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = Providers.defaultId(), done: () -> Unit) {
     act.promptText(if (type == "series") "TV show name" else "Movie name", query) { q ->
         val st = act.overlay.showMessage("Searching", "Looking up \"$q\"…", null)
         Thread {
-            val hits = LibScan.search(type, q)
+            val hits = LibScan.search(type, q, prov)
             act.ui.post {
                 act.overlay.dismiss()
                 val labels = hits.map { h -> h.name + (if (h.year.isNotEmpty()) " (${h.year})" else "") } + "None of these — show the file name"
@@ -79,6 +79,7 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
     }
 
     protected fun folderMenu(l: ArrayList<Pair<String, () -> Unit>>) {
+        l.add("Set content (information provider)" to { act.push(SetContentScreen(act, path, File(path).name)) })
         l.add("Update library (look up everything again)" to { scan(true) })
     }
 
@@ -116,7 +117,7 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                     l.add("Play" to { act.playPaths(paths, i) })
                     l.add("Play with VLC (built-in)" to { EngineOnce.set(); act.playPaths(paths, i) })
                     if (m != null) l.add("Watch trailer" to { LibScan.openTrailer(act, m) })
-                    l.add("Fix match (wrong movie?)" to { libFixMatch(act, "movie", r.q) { reload() } })
+                    l.add("Fix match (wrong movie?)" to { libFixMatch(act, "movie", r.q, LibScan.providerFor(act, path)) { reload() } })
                     l.add("File information" to {
                         act.overlay.showMessage(r.name, "File: ${r.v.path}\nSize: ${fmtSize(r.v.size)}")
                     })
@@ -165,7 +166,7 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                         val l = ArrayList<Pair<String, () -> Unit>>()
                         l.add("Open" to { openShow(id, name, list, m) })
                         if (m != null) l.add("Watch trailer" to { LibScan.openTrailer(act, m) })
-                        l.add("Fix match (wrong show?)" to { libFixMatch(act, "series", query) { reload() } })
+                        l.add("Fix match (wrong show?)" to { libFixMatch(act, "series", query, LibScan.providerFor(act, path)) { reload() } })
                         folderMenu(l)
                         l
                     }
@@ -180,7 +181,7 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                     menu = {
                         val l = ArrayList<Pair<String, () -> Unit>>()
                         l.add("Open" to { act.push(videoListScreen(act, q, list.sortedBy { it.name.lowercase() }, false)) })
-                        l.add("Fix match" to { libFixMatch(act, "series", q) { reload() } })
+                        l.add("Fix match" to { libFixMatch(act, "series", q, LibScan.providerFor(act, path)) { reload() } })
                         folderMenu(l)
                         l
                     }
@@ -255,5 +256,161 @@ class LibEpisodesScreen(
                 }
             ) { act.playPaths(paths, i) }
         }
+    }
+}
+
+
+/** Kodi's "Set content": what the folder contains, and which information provider looks the details up. */
+class SetContentScreen(act: MainActivity, private val dir: String, private val name: String) :
+    ListScreen(act, "Set content – $name", { emptyList() }) {
+    private var kind: String
+    private var prov: String
+
+    init {
+        val cur = LibScan.dirSetting(act, dir)
+        kind = cur?.first ?: run {
+            val vids = MediaDirs.videos(dir).take(8)
+            if (vids.isNotEmpty() && vids.all { LibScan.parseEpisode(File(it.path)) != null }) "tv" else "movie"
+        }
+        prov = cur?.second ?: Providers.defaultId()
+        provider = { build() }
+    }
+
+    private fun type() = if (kind == "tv") "series" else "movie"
+
+    private fun kindLabel() = when (kind) {
+        "tv" -> "TV shows"
+        "movie" -> "Movies"
+        else -> "None"
+    }
+
+    private fun build(): List<Entry> {
+        val out = ArrayList<Entry>()
+        out.add(Entry("This directory contains", "Movies, TV shows, or nothing (plain file list)", kindLabel()) {
+            val labels = listOf("Movies", "TV shows", "None (plain file list)")
+            act.overlay.showChoice("This directory contains", labels, when (kind) { "movie" -> 0; "tv" -> 1; else -> 2 }) { i ->
+                kind = listOf("movie", "tv", "")[i]
+                if (kind.isNotEmpty() && Providers.byId(prov)?.types?.contains(type()) != true) prov = "cinemeta"
+                reload()
+            }
+        })
+        if (kind.isNotEmpty()) {
+            val p = Providers.byId(prov)
+            out.add(Entry("Choose information provider", "Where titles, posters and plots come from", p?.name ?: prov) {
+                val ps = Providers.forType(type())
+                act.overlay.showChoice("Information provider", ps.map { it.name }, ps.indexOfFirst { it.id == prov }) { i ->
+                    prov = ps[i].id
+                    reload()
+                }
+            })
+            out.add(Entry(
+                "- Settings",
+                if (p?.needsKey == true) (p.keyHelp.ifEmpty { "This provider needs an API key." }) else "This provider has no settings",
+                if (p?.needsKey == true) (if (p.key.isEmpty()) "API key needed" else "API key set ✔") else ""
+            ) {
+                if (p == null) return@Entry
+                if (p.needsKey) act.promptText("${p.name} – API key", p.key.ifEmpty { "" }) { k ->
+                    Providers.setKey(p.id, k)
+                    reload()
+                } else act.overlay.showMessage("Settings", "${p.name} has no settings.")
+            })
+            out.add(Entry("Get more information providers…", "Download providers, or add one from a web address") {
+                act.push(ProvidersScreen(act))
+            })
+        }
+        out.add(Entry("OK", if (kind.isEmpty()) "Back to a plain file list" else "Save and look up everything in this folder") { apply() })
+        out.add(Entry("Cancel") { act.pop() })
+        return out
+    }
+
+    private fun apply() {
+        val p = Providers.byId(prov)
+        if (kind.isNotEmpty() && p != null && p.needsKey && p.key.isEmpty()) {
+            act.overlay.showMessage("API key needed", "${p.name} needs your own API key.\n${p.keyHelp}\n\nOpen \"- Settings\" and type it in.")
+            return
+        }
+        act.overlay.showMessage("Set content", "Saving…", null)
+        Thread {
+            LibScan.setDir(act, dir, kind, prov)
+            act.ui.post {
+                act.overlay.dismiss()
+                act.pop() // this dialog
+                act.pop() // the list it was opened from
+                if (kind.isEmpty()) {
+                    act.push(ListScreen(act, name) { videoEntries(act, MediaDirs.videos(dir)) }.enableDetail().also { it.saveHere = SItem(name, "dir", dir) })
+                } else act.push(LibFolderScreen(act, kind == "tv", name, dir))
+            }
+        }.start()
+    }
+}
+
+/** Installed information providers, and the ones that can be downloaded. */
+class ProvidersScreen(act: MainActivity) : ListScreen(act, "Information providers", { emptyList() }) {
+    @Volatile private var remote: List<Providers.Remote>? = null
+    @Volatile private var failed = false
+
+    init {
+        provider = { build() }
+        Thread {
+            val r = Providers.available()
+            remote = r
+            failed = r == null
+            act.ui.post { reload() }
+        }.start()
+    }
+
+    private fun work(title: String, job: () -> String?) {
+        act.overlay.showMessage(title, "Please wait…", null)
+        Thread {
+            val err = job()
+            act.ui.post {
+                act.overlay.dismiss()
+                if (err != null) act.overlay.showMessage(title, err)
+                reload()
+            }
+        }.start()
+    }
+
+    private fun build(): List<Entry> {
+        val out = ArrayList<Entry>()
+        for (p in Providers.all()) {
+            out.add(Entry(p.name, (if (p.builtin) "Built in" else "Downloaded") + " · " + p.types.joinToString(" + ") { if (it == "series") "TV shows" else "Movies" },
+                if (Providers.defaultId == p.id) "default ✔" else "") {
+                val items = ArrayList<String>()
+                items.add("Use as the default provider")
+                if (p.needsKey) items.add("API key (${if (p.key.isEmpty()) "not set" else "set"})")
+                if (!p.builtin) items.add("Remove")
+                items.add("Cancel")
+                act.overlay.showChoice(p.name, items, 0) { i ->
+                    when (items[i]) {
+                        "Use as the default provider" -> {
+                            Providers.defaultId = p.id
+                            reload()
+                        }
+                        "Remove" -> {
+                            Providers.remove(act, p.id)
+                            reload()
+                        }
+                        else -> if (items[i].startsWith("API key")) act.promptText("${p.name} – API key", p.key) { k ->
+                            Providers.setKey(p.id, k)
+                            reload()
+                        }
+                    }
+                }
+            })
+        }
+        val r = remote
+        if (r == null && !failed) out.add(Entry("Looking for providers to download…") {})
+        if (failed) out.add(Entry("Could not reach the provider list", "Check the internet, then come back") {})
+        r?.forEach { x ->
+            val have = Providers.installed(x.id)
+            out.add(Entry("⬇ ${x.name}", x.desc, if (have) "installed ✔" else "download") {
+                work("Downloading ${x.name}") { Providers.installFrom(act, Providers.BASE + x.file) }
+            })
+        }
+        out.add(Entry("Add from a web address…", "A provider .json file (advanced)") {
+            act.promptText("Provider .json address", "https://") { u -> work("Downloading") { Providers.installFrom(act, u) } }
+        })
+        return out
     }
 }

@@ -65,6 +65,8 @@ object AutoSubs {
         @Volatile var cancel = false
         @Volatile var lines = 0
         @Volatile var processedMs = 0L
+        /** how many seconds of video were done per second of work (1.0 = real time) */
+        @Volatile var speed = 0.0
         /** Audio position (ms) up to which the subtitle file is complete: a stopped job continues from here. */
         @Volatile var resumeMs = 0L
         /** queued, running, done, error, cancelled, stopped */
@@ -212,6 +214,26 @@ object AutoSubs {
         RegexOption.IGNORE_CASE
     )
 
+    /**
+     * Threads for Whisper. Phones mix fast and slow cores, and one slow core makes every step wait for it,
+     * so only the fast ones are used (the cores whose top speed is close to the best core's).
+     */
+    private fun fastCores(): Int {
+        val all = Runtime.getRuntime().availableProcessors()
+        try {
+            val f = (0 until all).mapNotNull {
+                File("/sys/devices/system/cpu/cpu$it/cpufreq/cpuinfo_max_freq").takeIf { x -> x.canRead() }?.readText()?.trim()?.toLongOrNull()
+            }
+            if (f.size == all && f.isNotEmpty()) {
+                val top = f.max()
+                val n = f.count { it >= top * 0.75 }
+                return n.coerceIn(2, 6)
+            }
+        } catch (e: Exception) {
+        }
+        return all.coerceIn(2, 4)
+    }
+
     fun run(ctx: Context, j: Job) {
         if (!Whisper.available()) {
             j.error = "Speech engine is missing in this build."
@@ -223,11 +245,12 @@ object AutoSubs {
             modelFile(ctx, j.model).delete()
             return
         }
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val threads = fastCores()
         val srt = StringBuilder()
         var n = 0
         var lastText = ""
         var from = 0L
+        val t0wall = System.currentTimeMillis()
         try {
             j.out.parentFile?.mkdirs()
             if (j.resumeMs > 0 && j.out.isFile) {
@@ -263,9 +286,12 @@ object AutoSubs {
                 }
                 j.processedMs = startMs + chunk.size / 16L
                 j.resumeMs = j.processedMs
+                val took = System.currentTimeMillis() - t0wall
+                if (took > 3000) j.speed = (j.processedMs - from).toDouble() / took
                 save(ctx)
                 true
             })
+            if (j.speed > 0) ErrLog.append(ctx, "[autosubs] ${j.model.id}, $threads threads: %.2fx real time".format(j.speed))
             if (j.cancel) j.error = "Cancelled"
         } catch (e: Throwable) {
             j.error = e.message ?: e.toString()

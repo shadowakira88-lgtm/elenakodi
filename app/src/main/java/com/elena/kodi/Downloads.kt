@@ -1001,7 +1001,7 @@ fun autoSubsScreen(act: MainActivity): ListScreen {
         for (j in order) {
             val local = j.src.startsWith("/")
             val sub = when (j.state) {
-                "running" -> "Making subtitles… ${j.pct}% · ${j.lines} lines · ${lang(j)} · ${j.model.id}"
+                "running" -> "Making subtitles… ${j.pct}% · ${j.lines} lines · ${lang(j)} · ${j.model.id}" + (if (j.speed > 0) " · %.1fx speed".format(j.speed) else "")
                 "queued" -> "Waiting in queue · ${lang(j)} · ${j.model.id}"
                 "done" -> "Done ✔ · ${j.lines} lines · ${j.out.name}"
                 "cancelled" -> "Stopped at ${j.pct}% · ${j.lines} lines kept · you can continue"

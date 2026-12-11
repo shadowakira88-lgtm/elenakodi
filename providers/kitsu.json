@@ -1,0 +1,52 @@
+{
+  "id": "kitsu",
+  "name": "Kitsu (anime)",
+  "desc": "Anime series and movies.",
+  "needsKey": false,
+  "types": {
+    "series": {
+      "search": {
+        "url": "https://kitsu.io/api/edge/anime?filter[text]={q}&page[limit]=10",
+        "list": "data",
+        "id": "id",
+        "name": "attributes.canonicalTitle",
+        "year": "attributes.startDate",
+        "poster": "attributes.posterImage.small"
+      },
+      "meta": {
+        "url": "https://kitsu.io/api/edge/anime/{id}",
+        "root": "data",
+        "name": "attributes.canonicalTitle",
+        "poster": "attributes.posterImage.large",
+        "background": "attributes.coverImage.large",
+        "description": "attributes.synopsis",
+        "releaseInfo": "attributes.startDate",
+        "imdbRating": "attributes.averageRating",
+        "runtime": "attributes.episodeLength",
+        "trailer": "attributes.youtubeVideoId"
+      }
+    },
+    "movie": {
+      "search": {
+        "url": "https://kitsu.io/api/edge/anime?filter[text]={q}&filter[subtype]=movie&page[limit]=10",
+        "list": "data",
+        "id": "id",
+        "name": "attributes.canonicalTitle",
+        "year": "attributes.startDate",
+        "poster": "attributes.posterImage.small"
+      },
+      "meta": {
+        "url": "https://kitsu.io/api/edge/anime/{id}",
+        "root": "data",
+        "name": "attributes.canonicalTitle",
+        "poster": "attributes.posterImage.large",
+        "background": "attributes.coverImage.large",
+        "description": "attributes.synopsis",
+        "releaseInfo": "attributes.startDate",
+        "imdbRating": "attributes.averageRating",
+        "runtime": "attributes.totalLength",
+        "trailer": "attributes.youtubeVideoId"
+      }
+    }
+  }
+}

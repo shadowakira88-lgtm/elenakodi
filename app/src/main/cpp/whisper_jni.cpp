@@ -40,6 +40,9 @@ Java_com_elena_kodi_Whisper_nTranscribe(JNIEnv *env, jclass, jlong c, jfloatArra
     p.print_special = false;
     p.print_timestamps = false;
     p.no_context = true;
+    // speed: no repeated "try again hotter" passes and a single greedy candidate
+    p.temperature_inc = 0.0f;
+    p.greedy.best_of = 1;
     p.suppress_blank = true;
     p.single_segment = false;
 

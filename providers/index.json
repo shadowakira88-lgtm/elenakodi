@@ -1,0 +1,4 @@
+[
+  {"id":"tvmaze","name":"TVmaze (TV shows, no key)","desc":"Free TV show data with full episode lists, titles and summaries.","file":"tvmaze.json"},
+  {"id":"kitsu","name":"Kitsu (anime, no key)","desc":"Anime series and movies: posters, covers, synopsis, trailer.","file":"kitsu.json"}
+]

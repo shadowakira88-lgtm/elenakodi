@@ -876,9 +876,8 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
                 l.add(Pair("Add to…") { act.saveTo(SItem(name, "file", v.path, "", v.path)) })
                 l.add(Pair("Open with another installed app") { openExternal(act, v.path, name) })
                 if (ref != null) {
-                    l.add(Pair("Refresh details & fan art") {
-                        Meta.forget(act, ref)
-                        (act.current() as? ListScreen)?.refreshDetail()
+                    if (parent != null) l.add(Pair("Set content (information provider)") {
+                        act.push(SetContentScreen(act, parent, File(parent).name))
                     })
                 }
                 if (h != null) {
@@ -901,6 +900,8 @@ fun videoListScreen(act: MainActivity, title: String, vids: List<VideoItem>, met
 
 /** Movies: flat list of all videos. TV shows: grouped by sub-folder (series). */
 fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: String): ListScreen {
+    // a folder the user set up with "Set content" keeps that setting
+    if (path.startsWith("/")) LibScan.dirSetting(act, path)?.let { return LibFolderScreen(act, it.first == "tv", name, path) }
     // Kodi-style library (titles, posters, episodes from the internet) unless online details are turned off
     if (Prefs.metaOn && path.startsWith("/")) return LibFolderScreen(act, kind == "tv", name, path)
     if (kind != "tv") {
