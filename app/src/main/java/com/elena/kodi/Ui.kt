@@ -420,7 +420,7 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
         if (f == null) {
             // focus already got out: bring it back to the dialog
             if (e.action == KeyEvent.ACTION_DOWN) {
-                val first = r.focusables.firstOrNull { it.isShown }
+                val first = r.getFocusables(View.FOCUS_DOWN).firstOrNull { it.isShown }
                 first?.requestFocusFromTouch()
             }
             return true
