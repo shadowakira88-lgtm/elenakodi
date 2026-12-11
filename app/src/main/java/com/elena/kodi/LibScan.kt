@@ -74,7 +74,7 @@ object LibScan {
         return null
     }
 
-    fun providerFor(ctx: android.content.Context, dir: String): String = dirSetting(ctx, dir)?.second ?: Providers.defaultId()
+    fun providerFor(ctx: android.content.Context, dir: String): String = dirSetting(ctx, dir)?.second ?: Providers.defaultId
 
     /** kind = "movie" / "tv", or "" to go back to a plain file list. Matches below the folder are forgotten. */
     fun setDir(ctx: android.content.Context, path: String, kind: String, prov: String) {
@@ -116,7 +116,7 @@ object LibScan {
 
     class Hit(val id: String, val name: String, val year: String, val poster: String)
 
-    fun search(type: String, q: String, provider: String = Providers.defaultId()): List<Hit> {
+    fun search(type: String, q: String, provider: String = Providers.defaultId): List<Hit> {
         val p = Providers.byId(provider) ?: return emptyList()
         return try {
             p.search(type, q, p.key)

@@ -19,7 +19,7 @@ private fun resume(path: String): Pair<String, Float> {
 }
 
 /** Search again and let abang pick the right title (applies to the whole show / every copy of the movie). */
-fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = Providers.defaultId(), done: () -> Unit) {
+fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = Providers.defaultId, done: () -> Unit) {
     act.promptText(if (type == "series") "TV show name" else "Movie name", query) { q ->
         val st = act.overlay.showMessage("Searching", "Looking up \"$q\"…", null)
         Thread {
@@ -272,7 +272,7 @@ class SetContentScreen(act: MainActivity, private val dir: String, private val n
             val vids = MediaDirs.videos(dir).take(8)
             if (vids.isNotEmpty() && vids.all { LibScan.parseEpisode(File(it.path)) != null }) "tv" else "movie"
         }
-        prov = cur?.second ?: Providers.defaultId()
+        prov = cur?.second ?: Providers.defaultId
         provider = { build() }
     }
 
