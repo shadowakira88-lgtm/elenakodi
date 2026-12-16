@@ -96,7 +96,7 @@ class MainActivity : Activity() {
     }
 
     fun applyPrefs() {
-        vrc.configure(Prefs.vr, Prefs.uiScale(), Prefs.offsets(), Prefs.boxW(), Prefs.boxH())
+        vrc.configure(Prefs.vr, Prefs.uiScale(), Prefs.offsets(), Prefs.frame(), VrGuide.on)
     }
 
     fun current(): Screen? = stack.lastOrNull()

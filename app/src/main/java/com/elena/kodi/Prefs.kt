@@ -66,6 +66,11 @@ object Prefs {
     var vrSys by IntPref("vrSys", 100)
     var vrBoxW by IntPref("vrBoxW", 100)
     var vrBoxH by IntPref("vrBoxH", 100)
+    // Trim the view frame from one side only (percent of the eye width / height)
+    var vrCutL by IntPref("vrCutL", 0)
+    var vrCutR by IntPref("vrCutR", 0)
+    var vrCutT by IntPref("vrCutT", 0)
+    var vrCutB by IntPref("vrCutB", 0)
     var vrLx by IntPref("vrLx", 0)
     var vrLy by IntPref("vrLy", 0)
     var vrRx by IntPref("vrRx", 0)
@@ -83,6 +88,32 @@ object Prefs {
     /** Frame (visible window) of each eye as a fraction of its half of the screen. Only crops, never rescales content. */
     fun boxW(): Float = if (vr) vrBoxW / 100f else 1f
     fun boxH(): Float = if (vr) vrBoxH / 100f else 1f
+
+    /**
+     * Frame of each eye as fractions of its half of the screen: [left, top, right, bottom].
+     * "Both" shrinks it equally from both sides; the cut values trim only one side.
+     */
+    fun frame(): FloatArray {
+        if (!vr) return floatArrayOf(0f, 0f, 1f, 1f)
+        val bw = vrBoxW / 100f
+        val bh = vrBoxH / 100f
+        var l = (1f - bw) / 2f + vrCutL / 100f
+        var r = (1f + bw) / 2f - vrCutR / 100f
+        var t = (1f - bh) / 2f + vrCutT / 100f
+        var b = (1f + bh) / 2f - vrCutB / 100f
+        if (r - l < 0.2f) { val m = (l + r) / 2f; l = m - 0.1f; r = m + 0.1f }
+        if (b - t < 0.2f) { val m = (t + b) / 2f; t = m - 0.1f; b = m + 0.1f }
+        return floatArrayOf(l, t, r, b)
+    }
+
+    /** Reset every VR calibration value (not the extras such as video zoom or 3D format). */
+    fun resetVrCalibration() {
+        vrSep = 0; vrV = 0; vrH = 0
+        vrUi = 65; vrSys = 100
+        vrBoxW = 100; vrBoxH = 100
+        vrCutL = 0; vrCutR = 0; vrCutT = 0; vrCutB = 0
+        vrLx = 0; vrLy = 0; vrRx = 0; vrRy = 0
+    }
 
     fun uiScale(): Float = if (vr) vrUi * vrSys / 10000f else viewZoom / 100f
     fun videoZoom(): Float = if (vr) vrZoom * vrSys / 10000f else viewZoom / 100f
@@ -114,6 +145,11 @@ object Prefs {
     var menuSize by IntPref("menuSize", 1)
     var vrSetupDone by BoolPref("vrSetupDone", false)
     var thumbs by BoolPref("thumbs", true)
+}
+
+/** True while a VR settings screen is open: the view frame of each eye is outlined so it can be matched to the goggles. */
+object VrGuide {
+    @Volatile var on = false
 }
 
 object Cfg {

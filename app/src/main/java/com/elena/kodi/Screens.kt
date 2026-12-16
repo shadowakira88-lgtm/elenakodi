@@ -1193,8 +1193,22 @@ class PanelScreen(
         settingRows.forEach { it.refresh() }
     }
 
+    /** When true the VR frame of each eye is outlined while this panel is open. */
+    var vrGuide = false
+
     override fun onShow() {
         refreshAll()
+        if (vrGuide) {
+            VrGuide.on = true
+            act.applyPrefs()
+        }
+    }
+
+    override fun onHide() {
+        if (vrGuide) {
+            VrGuide.on = false
+            act.applyPrefs()
+        }
     }
 
     override fun focusTarget(): View? = rowViews.firstOrNull { it.isFocusable }
@@ -1407,32 +1421,48 @@ fun sysControlsPanel(act: MainActivity): PanelScreen {
     return p
 }
 
+/**
+ * The shared Elena VR calibration list (same items, same order in every Elena app):
+ * eye distance, vertical / horizontal shift, UI size, system zoom, view resize (horizontal and vertical:
+ * both / one side), per-eye vertical and horizontal, then Reset calibration.
+ */
+fun vrCalibrationItems(afterReset: () -> Unit): List<SettingItem> = listOf(
+    numberItem("Eye distance", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
+    numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
+    numberItem("Horizontal shift", -300, 300, 5, " px", { Prefs.vrH }, { Prefs.vrH = it }),
+    numberItem("UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
+    numberItem("System zoom (both eyes)", 50, 150, 5, "%", { Prefs.vrSys }, { Prefs.vrSys = it }),
+    numberItem("System view resize horizontal: both", 30, 100, 5, "%", { Prefs.vrBoxW }, { Prefs.vrBoxW = it }),
+    numberItem("System view resize horizontal: right", 0, 60, 5, "%", { Prefs.vrCutR }, { Prefs.vrCutR = it }),
+    numberItem("System view resize horizontal: left", 0, 60, 5, "%", { Prefs.vrCutL }, { Prefs.vrCutL = it }),
+    numberItem("System view resize vertical: both", 30, 100, 5, "%", { Prefs.vrBoxH }, { Prefs.vrBoxH = it }),
+    numberItem("System view resize vertical: up", 0, 60, 5, "%", { Prefs.vrCutT }, { Prefs.vrCutT = it }),
+    numberItem("System view resize vertical: down", 0, 60, 5, "%", { Prefs.vrCutB }, { Prefs.vrCutB = it }),
+    numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
+    numberItem("Right eye: vertical", -150, 150, 1, " px", { Prefs.vrRy }, { Prefs.vrRy = it }),
+    numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
+    numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),
+    actionItem("Reset calibration") {
+        Prefs.resetVrCalibration()
+        afterReset()
+    }
+)
+
 fun vrPanel(act: MainActivity): PanelScreen {
     var panel: PanelScreen? = null
-    val items = listOf(
-        toggleItem("VR Mode", { Prefs.vr }, { Prefs.vr = it }),
-        numberItem("Eye distance", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
-        numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
-        numberItem("Horizontal shift", -300, 300, 5, " px", { Prefs.vrH }, { Prefs.vrH = it }),
-        numberItem("UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
-        numberItem("Video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
-        numberItem("System zoom (both eyes)", 50, 150, 5, "%", { Prefs.vrSys }, { Prefs.vrSys = it }),
-        numberItem("System view resize: horizontal", 30, 100, 5, "%", { Prefs.vrBoxW }, { Prefs.vrBoxW = it }),
-        numberItem("System view resize: vertical", 30, 100, 5, "%", { Prefs.vrBoxH }, { Prefs.vrBoxH = it }),
-        numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
-        numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
-        numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),
-        numberItem("Right eye: vertical", -150, 150, 1, " px", { Prefs.vrRy }, { Prefs.vrRy = it }),
-        actionItem("Reset eye calibration") {
-            Prefs.vrLx = 0; Prefs.vrLy = 0; Prefs.vrRx = 0; Prefs.vrRy = 0
+    val items = listOf(toggleItem("VR Mode", { Prefs.vr }, { Prefs.vr = it })) +
+        vrCalibrationItems {
             act.applyPrefs()
             panel?.refreshAll()
-        },
-        choiceItem("3D video format", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
-        choiceItem("VR aspect ratio", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
-        choiceItem("Video aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it })
-    )
-    val p = PanelScreen(act, "VR settings", items.map { PRow(it.title, item = it) }, "vr", "Left/Right changes a value. Eye distance, shifts and zoom move both eyes. System view resize (horizontal / vertical) shrinks or enlarges the whole view of each side, menu and video together, to avoid blind spots. Left/Right eye rows calibrate each side separately.")
+        } +
+        listOf(
+            numberItem("Video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
+            choiceItem("3D video format", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
+            choiceItem("VR aspect ratio", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
+            choiceItem("Video aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it })
+        )
+    val p = PanelScreen(act, "VR settings", items.map { PRow(it.title, item = it) }, "vr", "Turn VR Mode on and a yellow frame shows the view of each eye: match it to the lens frame of your goggles. Eye distance, shifts and system zoom move both eyes. View resize trims the frame from both sides, or only one side (right/left, up/down). Left/Right eye rows calibrate each eye separately. Reset calibration sets all of them back to default.")
+    p.vrGuide = true
     panel = p
     return p
 }

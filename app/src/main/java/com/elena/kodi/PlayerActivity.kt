@@ -582,10 +582,10 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun applyAll() {
         gl.configure(
             Prefs.vr, Prefs.vr3d, Cfg.ratioVals[Prefs.vrRatio.coerceIn(0, Cfg.ratioVals.size - 1)],
-            Prefs.videoZoom(), Prefs.offsets(), Prefs.boxW(), Prefs.boxH(), Prefs.aspect
+            Prefs.videoZoom(), Prefs.offsets(), Prefs.frame(), Prefs.aspect
         )
         applyOsdStyle()
-        vrc.configure(Prefs.vr, Prefs.uiScale(), Prefs.offsets(), Prefs.boxW(), Prefs.boxH())
+        vrc.configure(Prefs.vr, Prefs.uiScale(), Prefs.offsets(), Prefs.frame(), VrGuide.on)
         applySubStyle()
     }
 
@@ -1790,21 +1790,11 @@ class PlayerActivity : Activity(), Player.Listener {
                 choiceItem("Speed", Cfg.speedLabels, { Prefs.speed }, { setSpeed(it) }),
                 choiceItem("Aspect mode", Cfg.aspect, { Prefs.aspect }, { Prefs.aspect = it }),
                 toggleItem("VR Mode", { Prefs.vr }, { Prefs.vr = it }),
+                *vrCalibrationItems { applyAll() }.toTypedArray(),
+                numberItem("VR video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
                 choiceItem("3D video format", Cfg.formats3d, { Prefs.vr3d }, { Prefs.vr3d = it }),
                 choiceItem("VR aspect ratio", Cfg.ratios, { Prefs.vrRatio }, { Prefs.vrRatio = it }),
-                numberItem("VR video zoom", 50, 150, 5, "%", { Prefs.vrZoom }, { Prefs.vrZoom = it }),
-                numberItem("Eye distance", -300, 300, 5, " px", { Prefs.vrSep }, { Prefs.vrSep = it }),
-                numberItem("Vertical shift", -200, 200, 5, " px", { Prefs.vrV }, { Prefs.vrV = it }),
-                numberItem("Horizontal shift", -300, 300, 5, " px", { Prefs.vrH }, { Prefs.vrH = it }),
-                numberItem("System zoom (both eyes)", 50, 150, 5, "%", { Prefs.vrSys }, { Prefs.vrSys = it }),
-                numberItem("System view resize: horizontal", 30, 100, 5, "%", { Prefs.vrBoxW }, { Prefs.vrBoxW = it }),
-                numberItem("System view resize: vertical", 30, 100, 5, "%", { Prefs.vrBoxH }, { Prefs.vrBoxH = it }),
-                numberItem("Left eye: horizontal", -150, 150, 1, " px", { Prefs.vrLx }, { Prefs.vrLx = it }),
-                numberItem("Left eye: vertical", -150, 150, 1, " px", { Prefs.vrLy }, { Prefs.vrLy = it }),
-                numberItem("Right eye: horizontal", -150, 150, 1, " px", { Prefs.vrRx }, { Prefs.vrRx = it }),
-                numberItem("Right eye: vertical", -150, 150, 1, " px", { Prefs.vrRy }, { Prefs.vrRy = it }),
                 numberItem("View zoom (VR off)", 50, 150, 5, "%", { Prefs.viewZoom }, { Prefs.viewZoom = it }),
-                numberItem("VR UI size", 30, 100, 5, "%", { Prefs.vrUi }, { Prefs.vrUi = it }),
                 actionItem("Subtitles…") { overlay.dismiss(); showSubMenu() },
                 actionItem(if (useVlc) "Engine: ${if (useMpv) "mpv" else "VLC"} (switch to normal)" else "Switch to mpv engine (built-in)") {
                     overlay.dismiss()
