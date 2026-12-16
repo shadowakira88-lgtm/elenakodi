@@ -38,7 +38,7 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
     @Volatile private var ratio = 0f
     @Volatile private var zoom = 1f
     @Volatile private var off = intArrayOf(0, 0, 0, 0)
-    @Volatile private var frame = floatArrayOf(0f, 0f, 1f, 1f)
+    @Volatile private var eyeFrame = floatArrayOf(0f, 0f, 1f, 1f)
     @Volatile private var fillMode = 0
     @Volatile private var vw = 0
     @Volatile private var vh = 0
@@ -54,7 +54,7 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
     }
 
     fun configure(vr: Boolean, input: Int, ratio: Float, zoom: Float, off: IntArray, frame: FloatArray, fill: Int) {
-        this.frame = frame.copyOf()
+        this.eyeFrame = frame.copyOf()
         this.vrOn = vr
         this.input = input
         this.ratio = if (vr) ratio else 0f
@@ -199,7 +199,7 @@ class VideoGlView(ctx: Context) : GLSurfaceView(ctx) {
         }
 
         private fun drawEye(eye: Int, rx0: Int, ry0: Int, rw0: Int, rh0: Int, w: Int, h: Int) {
-            val fr = frame
+            val fr = eyeFrame
             val rw = (rw0 * (fr[2] - fr[0])).toInt().coerceAtLeast(1)
             val rh = (rh0 * (fr[3] - fr[1])).toInt().coerceAtLeast(1)
             val rx = rx0 + (rw0 * fr[0]).toInt()
