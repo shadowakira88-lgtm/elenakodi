@@ -297,6 +297,54 @@ object Downloads {
         return null
     }
 
+    /** The file is not where the job says: look for it (same name) in the job's folder and the save folders. */
+    fun relocate(ctx: Context, j: Job): Boolean {
+        if (j.path.isEmpty()) return false
+        if (File(j.path).exists()) return true
+        val name = File(j.path).name
+        val roots = listOfNotNull(
+            File(j.dir), folder(ctx), Prefs.downloadDir.takeIf { it.isNotEmpty() }?.let { File(it) },
+            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ElenaKodi")
+        ).distinct().filter { it.isDirectory }
+        for (r in roots) {
+            val f = try {
+                r.walkTopDown().maxDepth(5).firstOrNull { it.isFile && it.name == name }
+            } catch (e: Exception) {
+                null
+            }
+            if (f != null) {
+                j.path = f.absolutePath
+                save()
+                return true
+            }
+        }
+        return false
+    }
+
+    /** The folder holding the download (or the nearest folder above it that exists). */
+    fun containingDir(j: Job): File? {
+        var d: File? = File(j.path).parentFile
+        while (d != null && !d.isDirectory) d = d.parentFile
+        return d
+    }
+
+    /** Opens the folder in the phone's Files app. */
+    fun showInFiles(ctx: Context, dir: File): String? {
+        val root = "/storage/emulated/0/"
+        val p = dir.absolutePath
+        if (!p.startsWith(root)) return "This folder is not on the phone's main storage:\n$p"
+        return try {
+            val uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:" + p.removePrefix(root))
+            ctx.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, android.provider.DocumentsContract.Document.MIME_TYPE_DIR)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            null
+        } catch (e: Exception) {
+            "No Files app could open it.\nThe folder is:\n$p"
+        }
+    }
+
     fun eta(j: Job): String {
         if (j.rate <= 0 || j.state != "active") return ""
         val left = if (j.hls) {
@@ -944,6 +992,27 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                     menu = {
                         val l = ArrayList<Pair<String, () -> Unit>>()
                         if (playable) l.add("Play" to { act.playPaths(listOf(j.path), 0) })
+                        if (j.path.isNotEmpty() && j.state == "done" && !j.subsOnly) {
+                            l.add("Open file directory" to {
+                                val dir = Downloads.containingDir(j)
+                                if (dir == null) act.overlay.showMessage("Folder", "The folder is gone:\n${File(j.path).parent}")
+                                else act.push(ListScreen(act, dir.name) { videoEntries(act, MediaDirs.videos(dir.absolutePath), false) }.enableDetail())
+                            })
+                            l.add("Show in Files app" to {
+                                val dir = Downloads.containingDir(j)
+                                val e = if (dir == null) "The folder is gone:\n${File(j.path).parent}" else Downloads.showInFiles(act, dir)
+                                if (e != null) act.overlay.showMessage("Folder", e)
+                            })
+                        }
+                        if (j.state == "done" && !playable && !j.subsOnly) l.add("Find the file again" to {
+                            act.runBusy("Looking for the file…", { Downloads.relocate(act, j) }) {
+                                act.overlay.showMessage(
+                                    "Find the file",
+                                    if (File(j.path).exists()) "Found it:\n${j.path}" else "The video is not in ${j.dir} or your save folder any more (it may have been moved or deleted)."
+                                )
+                                self?.reload()
+                            }
+                        })
                         if (playable) l.add("Play with VLC (built-in)" to { EngineOnce.set(); act.playPaths(listOf(j.path), 0) })
                         if (j.state == "active" && j.kind != "url") l.add("Pause" to { Downloads.pause(act, j); self?.reload() })
                         if (j.state == "paused" || (j.state == "error" && j.kind != "url")) l.add("Resume" to { Downloads.resume(act, j); self?.reload() })
@@ -1001,7 +1070,15 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                         l
                     }
                 ) {
-                    if (playable && j.state == "done") act.playPaths(listOf(j.path), 0)
+                    if (j.state == "done" && !j.subsOnly && !playable) {
+                        // the file is not at the saved place: look for it before giving up
+                        act.runBusy("Looking for the file…", { Downloads.relocate(act, j) }) {
+                            if (File(j.path).exists()) {
+                                self?.reload()
+                                act.playPaths(listOf(j.path), 0)
+                            } else act.overlay.showMessage("File not found", "The video is not at:\n${j.path}\n\nHold this item and choose \"Open file directory\" to look for it.")
+                        }
+                    } else if (playable && j.state == "done") act.playPaths(listOf(j.path), 0)
                     else act.showContext()
                 }
             )
