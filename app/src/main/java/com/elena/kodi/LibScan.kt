@@ -125,6 +125,29 @@ object LibScan {
         return if (show.isEmpty()) null else Triple(show, s, e)
     }
 
+    /**
+     * TV shows the Kodi way: when the videos are sorted in folders, the folder is the show.
+     * [dir] is the folder being scanned; its first-level sub-folders are the shows. Episode and season come from the
+     * file name (S01E02, 1x02, "Ep 5", "Episode 5", a number) and from "Season N" folders.
+     */
+    fun tvInfo(dir: String, f: File): Triple<String, Int, Int>? {
+        val pe = parseEpisode(f)
+        val rel = f.path.removePrefix(dir.trimEnd('/') + "/")
+        val parts = rel.split('/')
+        val folder: String? = if (parts.size >= 2) parts[0] else if (pe == null) f.parentFile?.name else null
+        if (folder == null) return pe
+        val show = Meta.clean(folder.replace(Regex("(?i)[ ._-]s\\d{1,2}([ ._-].*)?$"), "")).first.trim()
+        if (show.length < 2) return pe
+        if (pe != null) return Triple(show, pe.second, pe.third)
+        var season = 1
+        for (d in parts.drop(1).dropLast(1)) Regex("(?i)^(?:season|series|s)\\s*(\\d{1,2})$").find(d.trim())?.let { season = it.groupValues[1].toInt() }
+        val name = f.nameWithoutExtension
+        val ep = Regex("(?i)(?:^|[ ._\\-\\[(])(?:ep|episode|e|part|pt)[ ._\\-]?(\\d{1,3})(?![0-9])").find(name)?.groupValues?.get(1)?.toIntOrNull()
+            ?: Regex("(?<![0-9])(\\d{1,3})(?![0-9]|p\\b)").findAll(name).map { it.groupValues[1].toInt() }.lastOrNull { it !in setOf(264, 265, 480, 720, 1080) }
+            ?: 0
+        return Triple(show, season, ep)
+    }
+
     fun norm(s: String) = s.lowercase().replace("&", "and").replace(Regex("[^a-z0-9]+"), " ").trim()
 
     // ------------------------------------------------------------ online
@@ -217,7 +240,7 @@ object LibScan {
         val vids = MediaDirs.videos(dir)
         val todo = vids.filter { v ->
             val m = match(v.path)
-            !isPinned(v.path) && (force || m == null || m.mod != v.modified)
+            !isPinned(v.path) && (force || m == null || m.mod != v.modified || (tv && m.type != "series"))
         }
         if (todo.isEmpty()) return 0
         // one lookup per title, not per file
@@ -228,7 +251,7 @@ object LibScan {
             progress(++n, todo.size)
             try {
                 val f = File(v.path)
-                val ep = if (tv) parseEpisode(f) else null
+                val ep = if (tv) tvInfo(dir, f) else null
                 val type = if (ep != null) "series" else "movie"
                 val (title, year) = if (ep != null) Pair(ep.first, "") else Meta.clean(f.nameWithoutExtension)
                 val fk = "$type|${norm(title)}"

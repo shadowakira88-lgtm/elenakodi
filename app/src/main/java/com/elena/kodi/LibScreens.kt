@@ -26,11 +26,23 @@ fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = P
             val hits = LibScan.search(type, q, prov)
             act.ui.post {
                 act.overlay.dismiss()
+                val others = if (fileKey != null) Providers.all().filter { it.id != prov && it.types.contains(type) && (!it.needsKey || it.key.isNotEmpty()) } else emptyList()
                 val labels = hits.map { h -> h.name + (if (h.year.isNotEmpty()) " (${h.year})" else "") } +
-                    "Search again with another name…" + "None of these — show the file name"
+                    "Search again with another name…" + (if (fileKey != null) listOf("Search with another provider… (now: ${Providers.byId(prov)?.name ?: prov})") else emptyList()) +
+                    "None of these — show the file name"
                 act.overlay.showChoice(if (hits.isEmpty()) "Nothing found for \"$q\"" else "Which one is it?", labels, 0) { i ->
                     if (i == hits.size) {
                         libFixMatch(act, type, q, prov, fileKey, done)
+                        return@showChoice
+                    }
+                    if (fileKey != null && i == hits.size + 1) {
+                        if (others.isEmpty()) {
+                            act.overlay.showMessage("Providers", "No other provider is ready for this. Download more in Set content → Information providers (some need an API key).", "OK", true)
+                            return@showChoice
+                        }
+                        act.overlay.showChoice("Search with which provider?", others.map { it.name }, 0) { k ->
+                            libFixMatch(act, type, q, others[k].id, fileKey, done)
+                        }
                         return@showChoice
                     }
                     val id = hits.getOrNull(i)?.id ?: ""
