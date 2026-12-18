@@ -13,7 +13,7 @@ class SFolder(var name: String, val folders: MutableList<SFolder> = ArrayList(),
 
 /** User library: Movies, TV shows and Favourites, each a tree of folders (e.g. show → season). */
 object Saved {
-    val KINDS = listOf("movies" to "Movies", "tv" to "TV shows", "fav" to "Favourites")
+    val KINDS = listOf("movies" to "Movies", "tv" to "TV shows", "fav" to "Favourites", "link" to "Links")
     private var roots: MutableMap<String, SFolder>? = null
 
     fun label(kind: String): String = KINDS.firstOrNull { it.first == kind }?.second ?: kind
@@ -214,7 +214,7 @@ private fun pickSaveFolder(act: MainActivity, kind: String, path: List<String>, 
 
 fun savedScreen(act: MainActivity, kind: String, path: List<String>): ListScreen {
     var self: ListScreen? = null
-    val title = if (path.isEmpty()) (if (kind == "fav") "Favourites" else "Saved " + Saved.label(kind).lowercase()) else path.last()
+    val title = if (path.isEmpty()) (if (kind == "fav") "Favourites" else if (kind == "link") "Links" else "Saved " + Saved.label(kind).lowercase()) else path.last()
     val s = ListScreen(act, title) {
         val out = ArrayList<Entry>()
         val f = Saved.folder(kind, path)
@@ -265,7 +265,8 @@ fun savedScreen(act: MainActivity, kind: String, path: List<String>): ListScreen
                 self?.reload()
             }
         })
-        if (out.size == 1) out.add(0, Entry("Nothing saved here yet", "Long-press or press Menu on a video and choose \"Add to…\"") {})
+        if (out.size == 1) out.add(0, Entry("Nothing saved here yet",
+            if (kind == "link") "Long-press or press Menu on a Stremio title or an add-on video and choose \"Save to link\"" else "Long-press or press Menu on a video and choose \"Add to…\"") {})
         out
     }
     self = s

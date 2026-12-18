@@ -214,6 +214,7 @@ fun stremioHome(act: MainActivity): AsyncList = AsyncList(act, "Stremio") {
     val out = ArrayList<Entry>()
     val cats = Stremio.catalogs()
     val types = cats.filter { it.searchable }.map { it.type }.distinct()
+    out.add(Entry("Update", "New and updated movies and series, like Stremio's Board") { act.push(stremioUpdates(act)) })
     out.add(Entry("Search all", "Movies and series from every Stremio add-on") {
         act.promptText("Search Stremio", "") { q -> act.push(stremioSearch(act, q, null)) }
     })
@@ -246,6 +247,37 @@ fun stremioHome(act: MainActivity): AsyncList = AsyncList(act, "Stremio") {
     }
     out.add(Entry("Manage Stremio addons", "Add or remove Stremio addons (URL)") { act.push(stremioManager(act)) })
     out
+}
+
+/** "Update": the newest movies and series from the add-ons' catalogs (re-read every time it opens). */
+fun stremioUpdates(act: MainActivity): AsyncList {
+    val s = AsyncList(act, "New & updated") {
+        Stremio.refresh()
+        val out = ArrayList<Entry>()
+        val cats = Stremio.catalogs()
+        var any = false
+        for (type in listOf("movie", "series")) {
+            val ofType = cats.filter { it.type == type }
+            // the catalog that lists by year gives the newest releases; otherwise the first catalog of the type
+            val yc = ofType.firstOrNull { c -> c.genres.isNotEmpty() && c.genres.all { it.matches(Regex("\\d{4}")) } }
+            val c = yc ?: ofType.firstOrNull { it.browsable } ?: continue
+            val newest = yc?.genres?.maxOrNull()
+            val t = Net.get(Stremio.catalogUrl(c.base, c.type, c.id, null, 0, newest), 25000) ?: continue
+            val metas = try {
+                JSONObject(t).optJSONArray("metas") ?: JSONArray()
+            } catch (e: Exception) {
+                JSONArray()
+            }
+            if (metas.length() == 0) continue
+            any = true
+            out.add(Entry("— New ${typeName(type).lowercase()}${if (newest != null) " $newest" else ""} —", "${c.addon} · updated just now") {})
+            out.addAll(metaEntries(act, c.base, metas))
+        }
+        if (!any) out.add(Entry("Nothing new could be loaded", "Check your internet, or the Stremio add-ons (Manage Stremio addons)") {})
+        out
+    }
+    s.enableDetail()
+    return s
 }
 
 fun stremioGenres(act: MainActivity, c: Stremio.Cat): ListScreen = ListScreen(act, "${typeName(c.type)} · ${c.name}") {

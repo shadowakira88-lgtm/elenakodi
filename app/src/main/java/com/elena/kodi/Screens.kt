@@ -200,7 +200,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private val subScroll = ScrollView(act)
     private val menuViews = ArrayList<FocusRow>()
     private val menuTexts = ArrayList<android.widget.TextView>()
-    private val labels = listOf("Movies", "TV shows", "Add-ons", "Woriiku")
+    private val labels = listOf("Movies", "TV shows", "Download", "Add-ons", "Shadow")
     private var cur = 0
 
     override val view: View get() = root
@@ -378,7 +378,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             act.push(vrPanel(act))
             act.overlay.showMessage(
                 "VR view setup",
-                "First time in VR mode. Adjust Eye distance, Vertical shift and UI size until the picture is comfortable for your eyes. You can return here any time: Woriiku → System Settings → VR settings."
+                "First time in VR mode. Adjust Eye distance, Vertical shift and UI size until the picture is comfortable for your eyes. You can return here any time: Shadow → System Settings → VR settings."
             )
         }
     }
@@ -392,11 +392,14 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             0 -> folderEntries("movies")
             1 -> folderEntries("tv")
             2 -> {
+                sub("Link") { act.push(savedScreen(act, "link", emptyList())) }
+                sub("Downloads") { act.push(downloadsScreen(act)) }
+            }
+            3 -> {
                 sub("Stremio") { act.push(stremioHome(act)) }
                 sub("Favourites") { act.push(savedScreen(act, "fav", emptyList())) }
                 sub("My add-ons") { act.push(installedScreen(act)) }
                 sub("History") { act.push(historyScreen(act)) }
-                sub("Downloads") { act.push(downloadsScreen(act)) }
                 sub("Install from repository") { act.push(reposScreen(act)) }
                 sub("Install from zip (URL)") {
                     act.promptText("Repo / add-on zip URL", "https://") { u -> act.installZip(u) }
@@ -584,7 +587,6 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
 
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(act.dp(110), act.dp(10), act.dp(110), act.dp(10))
-        col.addView(logoView(act, 56))
         val tt = tv(act, title, 26f, Col.ACCENT, false)
         tt.gravity = Gravity.CENTER_HORIZONTAL
         col.addView(tt, LinearLayout.LayoutParams(MATCH, WRAP))
@@ -813,6 +815,13 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         if (sv != null) {
             labels.add(if (sv.kind in setOf("pluginfolder", "dir", "stremiocat", "peerdir")) "Add folder to…" else "Add to…")
             acts.add { act.saveTo(sv) }
+        }
+        if (sv != null && sv.kind in setOf("stremio", "pluginfolder", "plugin", "url")) {
+            labels.add("Save to link")
+            acts.add {
+                Saved.addItem("link", emptyList(), sv)
+                act.overlay.showMessage("Saved to link", "\"${sv.title}\" is in Download → Link.\nOpen it there to pick a stream and download.")
+            }
         }
         val here = saveHere
         if (here != null) {
@@ -1130,7 +1139,6 @@ class PanelScreen(
         val col = LinearLayout(act)
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(act.dp(50), act.dp(10), act.dp(50), act.dp(10))
-        col.addView(logoView(act, 56))
         val tt = tv(act, heading, 26f, Col.ACCENT, false)
         tt.gravity = Gravity.CENTER_HORIZONTAL
         col.addView(tt, LinearLayout.LayoutParams(MATCH, WRAP))
@@ -1265,6 +1273,7 @@ fun mediaPanel(act: MainActivity): PanelScreen {
 
 fun interfacePanel(act: MainActivity): PanelScreen {
     val rows = listOf(
+        PRow("App icon", item = choiceItem("App icon", listOf("New (dragon)", "Original"), { if (AppIcon.isOld(act)) 1 else 0 }, { AppIcon.set(act, it == 1) })),
         PRow("Menu text size", item = choiceItem("Menu text size", listOf("Small", "Medium", "Large"), { Prefs.menuSize }, { Prefs.menuSize = it })),
         PRow("Thumbnails", item = toggleItem("Show thumbnails in lists", { Prefs.thumbs }, { Prefs.thumbs = it })),
         PRow("Details", item = toggleItem("Download details & fan art (online)", { Prefs.metaOn }, { Prefs.metaOn = it })),
@@ -1372,7 +1381,7 @@ fun filesPanel(act: MainActivity): PanelScreen {
     return PanelScreen(act, "File manager", rows, "files", "Browse files and open stream links.")
 }
 
-// ------------------------------------------------------------------ System Settings (Woriiku)
+// ------------------------------------------------------------------ System Settings (Shadow)
 
 fun systemSettingsScreen(act: MainActivity): PanelScreen {
     val rows = listOf(
