@@ -522,7 +522,7 @@ object Downloads {
             if (j.size > 0 && (d >= j.size || (j.subsOnly && subsDone)) && subsDone) {
                 j.state = "done"
                 j.rate = 0
-                placeSubs(j, fs, prog)
+                placeSubs(j, fs, prog, try { h.savePath() } catch (e: Throwable) { j.dir })
                 if (j.extras.isEmpty() && !j.subsOnly) SubBind.autoFetch(ctx, j)
                 try {
                     android.media.MediaScannerConnection.scanFile(ctx, arrayOf(j.path), null, null)
@@ -556,23 +556,35 @@ object Downloads {
     }
 
     /** Puts the torrent's subtitle files next to the video, named after it, so the player finds them. */
-    private fun placeSubs(j: Job, fs: org.libtorrent4j.FileStorage, prog: LongArray?) {
+    private fun placeSubs(j: Job, fs: org.libtorrent4j.FileStorage, prog: LongArray?, base: String) {
         val video = File(j.path)
         val dir = video.parentFile ?: return
         val used = HashSet<String>()
         val placed = ArrayList<String>()
         for (e in j.extras) {
             try {
-                val src = File(j.dir, fs.filePath(e))
+                // the torrent is shared by every job of the same hash: its files are in the folder it was added with
+                var src = File(base, fs.filePath(e))
+                if (!src.isFile) src = File(j.dir, fs.filePath(e))
                 if (!src.isFile || (prog?.getOrNull(e) ?: 0L) < fs.fileSize(e)) continue
+                val own = src.absolutePath.startsWith(File(j.dir).absolutePath)
                 var label = src.nameWithoutExtension.replace(video.nameWithoutExtension, "").trim('.', '_', ' ', '-')
                 if (label.isEmpty()) label = src.parentFile?.name ?: "sub"
                 var dest = File(dir, "${video.nameWithoutExtension}.$label.${src.extension}")
+                if (dest != src && dest.isFile && dest.length() == src.length()) {
+                    // already saved earlier: keep that one, no duplicate
+                    placed.add(dest.absolutePath)
+                    if (own) src.delete()
+                    continue
+                }
                 var k = 2
                 while ((dest.exists() && dest != src) || !used.add(dest.name)) dest = File(dir, "${video.nameWithoutExtension}.$label.$k.${src.extension}").also { k++ }
-                if (dest != src && !src.renameTo(dest)) {
-                    src.copyTo(dest, true)
-                    src.delete()
+                if (dest != src) {
+                    // a file that belongs to another job's torrent folder is copied, not moved
+                    if (!own || !src.renameTo(dest)) {
+                        src.copyTo(dest, true)
+                        if (own) src.delete()
+                    }
                 }
                 placed.add(dest.absolutePath)
             } catch (e: Exception) {

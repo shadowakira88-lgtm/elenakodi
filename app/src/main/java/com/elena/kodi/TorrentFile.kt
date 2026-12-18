@@ -205,6 +205,10 @@ class SubPickScreen(
     class Item(val idx: Int, val path: String, val size: Long)
 
     private val sel = pre.toMutableSet()
+    private var showAll = false
+    private val eng = items.filter { likely(it.path) }
+    /** English files only, unless the torrent has none or abang asks for all of them. */
+    private fun visible() = if (showAll || eng.isEmpty()) items else eng
 
     init {
         provider = { build() }
@@ -221,11 +225,19 @@ class SubPickScreen(
                 onDone(sel.sorted())
             }
         )
-        out.add(Entry(if (sel.size == items.size) "Untick all" else "Tick all", "${items.size} subtitle files in this torrent") {
-            if (sel.size == items.size) sel.clear() else sel.addAll(items.map { it.idx })
+        val vis = visible()
+        val allOn = vis.all { it.idx in sel }
+        out.add(Entry(if (allOn) "Untick all" else "Tick all", "${vis.size} subtitle files shown") {
+            if (allOn) sel.removeAll(vis.map { it.idx }.toSet()) else sel.addAll(vis.map { it.idx })
             reload()
         })
-        for (it in items.sortedBy { x -> x.path.lowercase() }) {
+        if (eng.isNotEmpty() && eng.size < items.size) {
+            out.add(Entry(if (showAll) "Show English only" else "Show all languages", if (showAll) "${items.size} files shown" else "${items.size - eng.size} other-language files hidden") {
+                showAll = !showAll
+                reload()
+            })
+        }
+        for (it in vis.sortedBy { x -> x.path.lowercase() }) {
             val on = it.idx in sel
             out.add(Entry((if (on) "☑ " else "☐ ") + File(it.path).name, it.path.substringBeforeLast('/', ""), Downloads.gb(it.size).let { g -> if (it.size < 1_000_000) "${it.size / 1024} KB" else g }) {
                 if (on) sel.remove(it.idx) else sel.add(it.idx)
@@ -237,7 +249,7 @@ class SubPickScreen(
     }
 
     companion object {
-        private val LIKELY = Regex("(?i)(^|[^a-z])(eng|english|may|malay|melayu|bm|ms|indo|indonesian)([^a-z]|$)")
+        private val LIKELY = Regex("(?i)(^|[^a-z])(eng|english|en)([^a-z]|$)")
         fun likely(path: String) = LIKELY.containsMatchIn(path)
     }
 }
