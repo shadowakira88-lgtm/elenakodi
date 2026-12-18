@@ -1,0 +1,27 @@
+{
+  "id": "itunes",
+  "name": "Apple iTunes (movies)",
+  "desc": "Movies from the iTunes store: poster, description, release date.",
+  "needsKey": false,
+  "types": {
+    "movie": {
+      "search": {
+        "url": "https://itunes.apple.com/search?term={q}&media=movie&entity=movie&limit=10",
+        "list": "results",
+        "id": "trackId",
+        "name": "trackName",
+        "year": "releaseDate",
+        "poster": "artworkUrl100"
+      },
+      "meta": {
+        "url": "https://itunes.apple.com/lookup?id={id}&entity=movie",
+        "root": "results.0",
+        "name": "trackName",
+        "poster": "artworkUrl100",
+        "background": "artworkUrl100",
+        "description": "longDescription",
+        "releaseInfo": "releaseDate"
+      }
+    }
+  }
+}

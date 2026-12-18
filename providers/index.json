@@ -1,4 +1,38 @@
 [
-  {"id":"tvmaze","name":"TVmaze (TV shows, no key)","desc":"Free TV show data with full episode lists, titles and summaries.","file":"tvmaze.json"},
-  {"id":"kitsu","name":"Kitsu (anime, no key)","desc":"Anime series and movies: posters, covers, synopsis, trailer.","file":"kitsu.json"}
+ {
+  "id": "tvmaze",
+  "name": "TVmaze (TV shows, no key)",
+  "desc": "Free TV show data with full episode lists, titles and summaries.",
+  "file": "tvmaze.json"
+ },
+ {
+  "id": "kitsu",
+  "name": "Kitsu (anime, no key)",
+  "desc": "Anime series and movies: posters, covers, synopsis, trailer.",
+  "file": "kitsu.json"
+ },
+ {
+  "id": "jikan",
+  "name": "Jikan (anime, no key)",
+  "desc": "Anime from MyAnimeList: posters, synopsis, score, trailer.",
+  "file": "jikan.json"
+ },
+ {
+  "id": "itunes",
+  "name": "Apple iTunes (movies, no key)",
+  "desc": "Movies from the iTunes store: poster and description.",
+  "file": "itunes.json"
+ },
+ {
+  "id": "imdb",
+  "name": "IMDb search + Cinemeta (no key)",
+  "desc": "Finds titles with IMDb's search, details from Cinemeta. Good for hard-to-match names.",
+  "file": "imdb.json"
+ },
+ {
+  "id": "omdb",
+  "name": "OMDb (free key needed)",
+  "desc": "Movies and series from OMDb. Needs a free API key.",
+  "file": "omdb.json"
+ }
 ]

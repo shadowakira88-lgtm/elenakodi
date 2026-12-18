@@ -1,0 +1,54 @@
+{
+  "id": "jikan",
+  "name": "Jikan (MyAnimeList anime)",
+  "desc": "Anime series and movies from MyAnimeList: posters, synopsis, score, trailer.",
+  "needsKey": false,
+  "types": {
+    "series": {
+      "search": {
+        "url": "https://api.jikan.moe/v4/anime?q={q}&limit=10",
+        "list": "data",
+        "id": "mal_id",
+        "name": "title",
+        "year": "year",
+        "poster": "images.jpg.image_url"
+      },
+      "meta": {
+        "url": "https://api.jikan.moe/v4/anime/{id}/full",
+        "root": "data",
+        "name": "title",
+        "poster": "images.jpg.large_image_url",
+        "background": "images.jpg.large_image_url",
+        "description": "synopsis",
+        "releaseInfo": "aired.from",
+        "imdbRating": "score",
+        "runtime": "duration",
+        "genres": "genres",
+        "trailer": "trailer.youtube_id"
+      }
+    },
+    "movie": {
+      "search": {
+        "url": "https://api.jikan.moe/v4/anime?q={q}&limit=10&type=movie",
+        "list": "data",
+        "id": "mal_id",
+        "name": "title",
+        "year": "year",
+        "poster": "images.jpg.image_url"
+      },
+      "meta": {
+        "url": "https://api.jikan.moe/v4/anime/{id}/full",
+        "root": "data",
+        "name": "title",
+        "poster": "images.jpg.large_image_url",
+        "background": "images.jpg.large_image_url",
+        "description": "synopsis",
+        "releaseInfo": "aired.from",
+        "imdbRating": "score",
+        "runtime": "duration",
+        "genres": "genres",
+        "trailer": "trailer.youtube_id"
+      }
+    }
+  }
+}

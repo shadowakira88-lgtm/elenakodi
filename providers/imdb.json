@@ -1,0 +1,61 @@
+{
+  "id": "imdb",
+  "name": "IMDb search (details by Cinemeta)",
+  "desc": "Finds titles with IMDb's search, then gets details from Cinemeta. Good for hard-to-match names.",
+  "needsKey": false,
+  "types": {
+    "movie": {
+      "search": {
+        "url": "https://v2.sg.media-imdb.com/suggestion/x/{q}.json",
+        "list": "d",
+        "id": "id",
+        "name": "l",
+        "year": "y",
+        "poster": "i.imageUrl"
+      },
+      "meta": {
+        "url": "https://v3-cinemeta.strem.io/meta/movie/{id}.json",
+        "root": "meta",
+        "name": "name",
+        "poster": "poster",
+        "background": "background",
+        "description": "description",
+        "releaseInfo": "releaseInfo",
+        "imdbRating": "imdbRating",
+        "runtime": "runtime",
+        "genres": "genres"
+      }
+    },
+    "series": {
+      "search": {
+        "url": "https://v2.sg.media-imdb.com/suggestion/x/{q}.json",
+        "list": "d",
+        "id": "id",
+        "name": "l",
+        "year": "y",
+        "poster": "i.imageUrl"
+      },
+      "meta": {
+        "url": "https://v3-cinemeta.strem.io/meta/series/{id}.json",
+        "root": "meta",
+        "name": "name",
+        "poster": "poster",
+        "background": "background",
+        "description": "description",
+        "releaseInfo": "releaseInfo",
+        "imdbRating": "imdbRating",
+        "runtime": "runtime",
+        "genres": "genres",
+        "episodes": {
+          "list": "meta.videos",
+          "season": "season",
+          "episode": "episode",
+          "name": "name",
+          "overview": "overview",
+          "thumbnail": "thumbnail",
+          "released": "released"
+        }
+      }
+    }
+  }
+}

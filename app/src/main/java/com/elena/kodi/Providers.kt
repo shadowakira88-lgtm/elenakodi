@@ -258,7 +258,7 @@ object Providers {
         private fun fill(url: String, q: String = "", id: String = "", key: String = "") =
             url.replace("{q}", enc(q)).replace("{id}", id).replace("{key}", enc(key))
 
-        private fun img(v: String?): String? = v?.takeIf { it.isNotEmpty() }?.let { if (it.startsWith("http")) it else imgBase + it }
+        private fun img(v: String?): String? = v?.takeIf { it.isNotEmpty() && it != "N/A" }?.let { if (it.startsWith("http")) it else imgBase + it }
 
         override fun search(type: String, q: String, key: String): List<LibScan.Hit> {
             val t = def.optJSONObject("types")?.optJSONObject(type)?.optJSONObject("search") ?: return emptyList()

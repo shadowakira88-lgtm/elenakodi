@@ -1,0 +1,49 @@
+{
+  "id": "omdb",
+  "name": "OMDb (needs a free key)",
+  "desc": "Movies and series from OMDb. Needs a free API key from omdbapi.com.",
+  "needsKey": true,
+  "keyHelp": "Get a free key at https://www.omdbapi.com/apikey.aspx (it is sent to your email, then activate it).",
+  "types": {
+    "movie": {
+      "search": {
+        "url": "https://www.omdbapi.com/?apikey={key}&s={q}&type=movie",
+        "list": "Search",
+        "id": "imdbID",
+        "name": "Title",
+        "year": "Year",
+        "poster": "Poster"
+      },
+      "meta": {
+        "url": "https://www.omdbapi.com/?apikey={key}&i={id}&plot=full",
+        "name": "Title",
+        "poster": "Poster",
+        "background": "Poster",
+        "description": "Plot",
+        "releaseInfo": "Released",
+        "imdbRating": "imdbRating",
+        "runtime": "Runtime"
+      }
+    },
+    "series": {
+      "search": {
+        "url": "https://www.omdbapi.com/?apikey={key}&s={q}&type=series",
+        "list": "Search",
+        "id": "imdbID",
+        "name": "Title",
+        "year": "Year",
+        "poster": "Poster"
+      },
+      "meta": {
+        "url": "https://www.omdbapi.com/?apikey={key}&i={id}&plot=full",
+        "name": "Title",
+        "poster": "Poster",
+        "background": "Poster",
+        "description": "Plot",
+        "releaseInfo": "Released",
+        "imdbRating": "imdbRating",
+        "runtime": "Runtime"
+      }
+    }
+  }
+}
