@@ -903,7 +903,16 @@ class DownloadService : Service() {
                 }
             }.start()
         }
-        return START_STICKY
+        return if (Prefs.dlKeepAlive) START_STICKY else START_NOT_STICKY
+    }
+
+    /** App swiped away: with "Keep downloads running" off, stop; jobs stay saved and resume when the app is opened. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!Prefs.dlKeepAlive) {
+            running = false
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -1183,4 +1192,17 @@ fun autoSubsScreen(act: MainActivity): ListScreen {
     }
     s.onShown = { act.ui.postDelayed(tick, 2000) }
     return s
+}
+
+
+/** After a restart of the device: with "Keep downloads running" on, unfinished downloads continue by themselves. */
+class BootReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        try {
+            if (Prefs.dlKeepAlive) Downloads.startService(ctx)
+        } catch (e: Throwable) {
+            ErrLog.append(ctx, "[download] boot start: $e")
+        }
+    }
 }

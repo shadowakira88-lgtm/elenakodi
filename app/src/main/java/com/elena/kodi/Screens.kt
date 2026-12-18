@@ -1231,7 +1231,7 @@ fun kodiSettingsScreen(act: MainActivity): PanelScreen {
         navRow("Media", "media", "Movies and TV shows folders, watch history.") { act.push(mediaPanel(act)) },
         navRow("Interface", "interface", "Menu text size and thumbnails.") { act.push(interfacePanel(act)) },
         navRow("Player", "player", "Subtitles, languages, seeking, speed and decoder.") { act.push(playerPanel(act)) },
-        navRow("System", "system", "Gamepad controls and about.") { act.push(systemPanel(act)) },
+        navRow("System", "system", "Gamepad controls, background downloads and about.") { act.push(systemPanel(act)) },
         navRow("Add-ons", "addons", "Install from repository. Install from zip. My add-ons.") { act.push(addonsPanel(act)) },
         navRow("File manager", "files", "Browse files and open stream links.") { act.push(filesPanel(act)) }
     )
@@ -1323,6 +1323,12 @@ fun playerPanel(act: MainActivity): PanelScreen {
 fun systemPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("Gamepad controls", "system", "Assign gamepad buttons and keys to player actions.", { act.push(controlsPanel(act)) }),
+        PRow(
+            "Keep downloads running", item = toggleItem(
+                "Keep downloads running: if Shadow Kodi is stopped, downloads start again by themselves (also after a restart of the device), without opening the app. Off = they resume when you open the app again.",
+                { Prefs.dlKeepAlive }, { Prefs.dlKeepAlive = it }
+            )
+        ),
         PRow("Version", item = infoItem("Version", "Shadow Kodi ${BuildConfig.VERSION_NAME}"))
     )
     return PanelScreen(act, "System", rows, "system", "Gamepad controls and about.")

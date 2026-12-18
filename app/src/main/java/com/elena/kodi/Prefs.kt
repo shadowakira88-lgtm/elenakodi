@@ -64,6 +64,7 @@ object Prefs {
     var tmdbKey by StrPref("tmdbKey", "")
     var groqKey by StrPref("groqKey", "")
     var aiCloud by BoolPref("aiCloud", false)
+    var dlKeepAlive by BoolPref("dlKeepAlive", false)
     var vrH by IntPref("vrH", 0)
     var vrSys by IntPref("vrSys", 100)
     var vrBoxW by IntPref("vrBoxW", 100)
