@@ -1591,7 +1591,7 @@ class PlayerActivity : Activity(), Player.Listener {
             return
         }
         val path = curPath() ?: return
-        if (!Whisper.available()) {
+        if (!AutoSubs.cloudOn() && !Whisper.available()) {
             overlay.showMessage("AI subtitles", "The speech engine is not in this build.", "OK", true)
             return
         }
@@ -1599,6 +1599,10 @@ class PlayerActivity : Activity(), Player.Listener {
         overlay.showChoice("Language spoken in the video", langLabels, 0) { li ->
             val translate = li >= AutoSubs.LANGS.size
             val lang = if (translate) "auto" else AutoSubs.LANGS[li].first
+            if (AutoSubs.cloudOn()) {
+                startAutoSubs(path, lang, translate, AutoSubs.MODELS[1])
+                return@showChoice
+            }
             val mLabels = AutoSubs.MODELS.map { m -> m.label + if (AutoSubs.hasModel(this, m)) "  ✔ downloaded" else "" }
             overlay.showChoice("Quality / speed", mLabels, 1) { mi ->
                 val m = AutoSubs.MODELS[mi]
@@ -1637,7 +1641,8 @@ class PlayerActivity : Activity(), Player.Listener {
         aiJob = j
         overlay.showMessage(
             "AI subtitles started",
-            "The phone is listening to the audio and writing subtitles (${m.label.substringBefore(" —")}).\n\n" +
+            (if (AutoSubs.cloudOn()) "The audio is sent to Groq's cloud (fast Whisper large) and subtitles come back in pieces of 5 minutes."
+            else "The phone is listening to the audio and writing subtitles (${m.label.substringBefore(" —")}).") + "\n\n" +
                 "Keep watching: they appear automatically as soon as the first part is ready, and fill in as it goes. " +
                 "It keeps running in the background, even after you close the video. Progress: Downloads → Auto-generated subtitles." +
                 (if (waiting > 0) "\n\n$waiting other video(s) first, this one waits its turn." else "") +

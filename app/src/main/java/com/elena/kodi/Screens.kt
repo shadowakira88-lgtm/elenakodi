@@ -214,7 +214,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         // separuh atas: logo di tengah; bar menu tepat di tengah skrin
         val top = FrameLayout(act)
         val logo = ImageView(act)
-        logo.setImageResource(R.drawable.elena_logo)
+        logo.setImageResource(R.drawable.elena_logo_dragon)
         top.addView(logo, FrameLayout.LayoutParams(act.dp(110), act.dp(110), Gravity.CENTER))
         bannerBox.orientation = LinearLayout.VERTICAL
         bannerBox.gravity = Gravity.CENTER_HORIZONTAL
@@ -244,7 +244,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         subBox.orientation = LinearLayout.VERTICAL
         subBox.gravity = Gravity.CENTER_HORIZONTAL
         subScroll.isVerticalScrollBarEnabled = false
-        subScroll.addView(subBox, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        subScroll.addView(subBox, FrameLayout.LayoutParams(MATCH, WRAP))
         bottom.addView(subScroll, FrameLayout.LayoutParams(MATCH, MATCH))
         col.addView(bottom, LinearLayout.LayoutParams(MATCH, 0, 1f).also { it.topMargin = act.dp(8) })
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -302,7 +302,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         r.addView(t)
         r.onFocus = { has -> t.setTextColor(if (has || active) Col.ACCENT else Col.DIM) }
         r.onActivate = run
-        subBox.addView(r, LinearLayout.LayoutParams(WRAP, WRAP))
+        subBox.addView(r, LinearLayout.LayoutParams(WRAP, WRAP).also { it.gravity = Gravity.CENTER_HORIZONTAL })
         return t
     }
 
@@ -428,9 +428,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         if (w <= 0f || me.width <= 0) return
         val center = me.left + me.width / 2f
         var shift = center - w / 2f
-        val room = (w - subBox.width) / 2f
+        val widest = subRows().maxOfOrNull { it.width } ?: 0
+        val room = (w - widest) / 2f
         shift = if (room > 0f) shift.coerceIn(-room, room) else 0f
-        subBox.translationX = shift
+        // move the rows, not the box: the scroll view must keep the whole width so touch-scrolling works
+        for (r in subRows()) r.translationX = shift
     }
 
     private fun banner(text: String, run: () -> Unit): FocusRow {
@@ -1294,6 +1296,10 @@ fun interfacePanel(act: MainActivity): PanelScreen {
 
 fun playerPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
+        toggleItem("AI subtitles: use the cloud (Groq, much faster, needs internet)", { Prefs.aiCloud }, { Prefs.aiCloud = it }),
+        actionItem("Groq API key (free at console.groq.com)", { if (Prefs.groqKey.isEmpty()) "not set" else "set" }) {
+            act.promptText("Groq API key", Prefs.groqKey) { Prefs.groqKey = it.trim() }
+        },
         toggleItem("Auto-load external subtitles (.srt .vtt .ass)", { Prefs.subExt }, { Prefs.subExt = it }),
         toggleItem("Turn subtitles on automatically", { Prefs.subAuto }, { Prefs.subAuto = it }),
         choiceItem("Preferred subtitle language", Cfg.langNames, { Prefs.subLang }, { Prefs.subLang = it }),

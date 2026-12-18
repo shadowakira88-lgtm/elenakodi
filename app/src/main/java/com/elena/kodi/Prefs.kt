@@ -62,6 +62,8 @@ object Prefs {
     var previewSegs by IntPref("previewSegs", 6)
     var previewSecs by IntPref("previewSecs", 2)
     var tmdbKey by StrPref("tmdbKey", "")
+    var groqKey by StrPref("groqKey", "")
+    var aiCloud by BoolPref("aiCloud", false)
     var vrH by IntPref("vrH", 0)
     var vrSys by IntPref("vrSys", 100)
     var vrBoxW by IntPref("vrBoxW", 100)

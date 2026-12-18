@@ -234,7 +234,128 @@ object AutoSubs {
         return all.coerceIn(2, 4)
     }
 
+    fun cloudOn(): Boolean = Prefs.aiCloud && Prefs.groqKey.isNotBlank()
+
+    private fun wav(chunk: FloatArray): ByteArray {
+        val n = chunk.size
+        val bb = java.nio.ByteBuffer.allocate(44 + n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bb.put("RIFF".toByteArray()).putInt(36 + n * 2).put("WAVE".toByteArray()).put("fmt ".toByteArray())
+        bb.putInt(16).putShort(1).putShort(1).putInt(16000).putInt(32000).putShort(2).putShort(16)
+        bb.put("data".toByteArray()).putInt(n * 2)
+        for (v in chunk) bb.putShort((v.coerceIn(-1f, 1f) * 32767f).toInt().toShort())
+        return bb.array()
+    }
+
+    /** One audio piece to Groq's Whisper. Returns the "segments" array. Waits and retries when Groq says "slow down". */
+    private fun groq(key: String, audio: ByteArray, lang: String, translate: Boolean, cancelled: () -> Boolean): org.json.JSONArray {
+        val boundary = "----elena" + System.nanoTime()
+        fun field(o: java.io.OutputStream, n: String, v: String) {
+            o.write("--$boundary\r\nContent-Disposition: form-data; name=\"$n\"\r\n\r\n$v\r\n".toByteArray())
+        }
+        var attempt = 0
+        while (true) {
+            if (cancelled()) throw Exception("Cancelled")
+            val c = java.net.URL("https://api.groq.com/openai/v1/audio/" + (if (translate) "translations" else "transcriptions")).openConnection() as java.net.HttpURLConnection
+            try {
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.connectTimeout = 20000
+                c.readTimeout = 180000
+                c.setRequestProperty("Authorization", "Bearer $key")
+                c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                c.setFixedLengthStreamingMode(-1)
+                c.outputStream.use { o ->
+                    field(o, "model", if (translate) "whisper-large-v3" else "whisper-large-v3-turbo")
+                    field(o, "response_format", "verbose_json")
+                    field(o, "temperature", "0")
+                    if (!translate && lang != "auto") field(o, "language", lang)
+                    o.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n".toByteArray())
+                    o.write(audio)
+                    o.write("\r\n--$boundary--\r\n".toByteArray())
+                }
+                val code = c.responseCode
+                if (code == 200) {
+                    val body = c.inputStream.bufferedReader().readText()
+                    return org.json.JSONObject(body).optJSONArray("segments") ?: org.json.JSONArray()
+                }
+                val err = (c.errorStream ?: c.inputStream).bufferedReader().readText().take(300)
+                if (code == 401) throw Exception("Groq says the API key is wrong. Check it in Kodi Settings → Player.")
+                if ((code == 429 || code >= 500) && attempt < 5) {
+                    attempt++
+                    val wait = (c.getHeaderField("retry-after")?.toDoubleOrNull() ?: (10.0 * attempt)).coerceIn(3.0, 90.0)
+                    var w = 0
+                    while (w < wait * 10 && !cancelled()) {
+                        Thread.sleep(100)
+                        w++
+                    }
+                    continue
+                }
+                throw Exception("Groq error $code: $err")
+            } finally {
+                c.disconnect()
+            }
+        }
+    }
+
+    /** Cloud mode: 5-minute audio pieces go to Groq (fast Whisper large). Needs internet and the user's own Groq key. */
+    private fun runCloud(ctx: Context, j: Job) {
+        val key = Prefs.groqKey.trim()
+        val srt = StringBuilder()
+        var n = 0
+        var lastText = ""
+        var from = 0L
+        val t0wall = System.currentTimeMillis()
+        try {
+            j.out.parentFile?.mkdirs()
+            if (j.resumeMs > 0 && j.out.isFile) {
+                val old = j.out.readText()
+                srt.append(old.trimEnd()).append("\n\n")
+                n = old.split("\n\n").count { it.isNotBlank() }
+                j.lines = n
+                from = j.resumeMs
+            } else j.resumeMs = 0
+            decode(j, from, 300, { chunk, startMs ->
+                if (j.cancel) return@decode false
+                j.status = "Cloud: sending audio…"
+                var e = 0.0
+                for (v in chunk) e += v * v
+                val rms = Math.sqrt(e / chunk.size.coerceAtLeast(1))
+                if (rms > 0.002) {
+                    val segs = groq(key, wav(chunk), j.lang, j.translate) { j.cancel }
+                    for (i in 0 until segs.length()) {
+                        val o = segs.getJSONObject(i)
+                        val text = o.optString("text").trim()
+                        if (o.optDouble("no_speech_prob", 0.0) > 0.6) continue
+                        if (text.isEmpty() || JUNK.containsMatchIn(text) || text == lastText) continue
+                        val t0 = startMs + (o.optDouble("start") * 1000).toLong()
+                        val t1 = (startMs + (o.optDouble("end") * 1000).toLong()).coerceAtLeast(t0 + 500)
+                        lastText = text
+                        n++
+                        srt.append(n).append('\n').append(ts(t0)).append(" --> ").append(ts(t1)).append('\n').append(text).append("\n\n")
+                    }
+                    j.out.writeText(srt.toString())
+                    j.lines = n
+                }
+                j.processedMs = startMs + chunk.size / 16L
+                j.resumeMs = j.processedMs
+                val took = System.currentTimeMillis() - t0wall
+                if (took > 3000) j.speed = (j.processedMs - from).toDouble() / took
+                save(ctx)
+                true
+            })
+            if (j.speed > 0) ErrLog.append(ctx, "[autosubs] cloud (Groq): %.2fx real time".format(j.speed))
+            if (j.cancel) j.error = "Cancelled"
+        } catch (e: Throwable) {
+            j.error = e.message ?: e.toString()
+            ErrLog.append(ctx, "[autosubs] cloud ${j.src}: " + (e.message ?: e.toString()))
+        }
+    }
+
     fun run(ctx: Context, j: Job) {
+        if (cloudOn()) {
+            runCloud(ctx, j)
+            return
+        }
         if (!Whisper.available()) {
             j.error = "Speech engine is missing in this build."
             return
@@ -261,7 +382,7 @@ object AutoSubs {
                 j.lines = n
                 from = j.resumeMs
             } else j.resumeMs = 0
-            decode(j, from, { chunk, startMs ->
+            decode(j, from, 30, { chunk, startMs ->
                 if (j.cancel) return@decode false
                 // skip near-silent pieces (Whisper invents text there)
                 var e = 0.0
@@ -302,7 +423,7 @@ object AutoSubs {
     }
 
     /** Audio → 16 kHz mono float pieces of 30 s. */
-    private fun decode(j: Job, startAtMs: Long, onChunk: (FloatArray, Long) -> Boolean) {
+    private fun decode(j: Job, startAtMs: Long, chunkSec: Int = 30, onChunk: (FloatArray, Long) -> Boolean) {
         val ex = MediaExtractor()
         val src = j.src
         if (src.startsWith("/")) ex.setDataSource(src)
@@ -339,7 +460,7 @@ object AutoSubs {
             throw Exception("This phone cannot decode this audio ($mime). Try another video version.")
         }
         codec.start()
-        val chunkLen = 30 * 16000
+        val chunkLen = chunkSec * 16000
         var chunk = FloatArray(chunkLen)
         var filled = 0
         var chunkStart = startAtMs
