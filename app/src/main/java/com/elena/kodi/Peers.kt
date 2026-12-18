@@ -505,9 +505,10 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                         val nm = m?.let { it.optString("name") + (it.optString("releaseInfo").take(4).takeIf { y -> y.isNotEmpty() }?.let { y -> " ($y)" } ?: "") }
                             ?: e.name.substringBeforeLast('.')
                         val epTag = if (mt != null && mt.type == "series" && mt.s > 0) " S%02dE%02d".format(mt.s, mt.e) else ""
-                        val play = {
+                        val play: () -> Unit = {
                             if (offline) act.overlay.showMessage("Device offline", "${p.name} cannot be reached now, so this video cannot play yet.\nTurn it on / connect it to Wi-Fi and open this folder again.")
                             else playPeerFile(act, p, e.path, items)
+                            Unit
                         }
                         out.add(
                             Entry(
