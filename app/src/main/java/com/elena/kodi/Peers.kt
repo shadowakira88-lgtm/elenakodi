@@ -326,11 +326,23 @@ object Peers {
      * mirroring Shadow Browser's remote download API (dl-add). [dir] is a folder on the PAIRED device.
      * Needs a Shadow Explorer new enough to understand `"kind":"torrent"` (ver 2+ with torrent support).
      */
-    fun remoteDlAddTorrent(p: Peer, magnet: String, dir: String, title: String, fileIdx: Int = -1): String {
+    fun remoteDlAddTorrent(p: Peer, magnet: String, dir: String, title: String, fileIdx: Int = -1, subIdx: List<Int> = emptyList()): String {
         // no "name": the paired device saves the torrent's own file name (with the right extension)
         val body = JSONObject().put("url", magnet).put("dir", dir).put("title", title).put("kind", "torrent").put("fileIdx", fileIdx)
+        if (subIdx.isNotEmpty()) body.put("subIdx", org.json.JSONArray(subIdx))
         val r = putJson(p, "dl-add", body)
         return r.optString("id")
+    }
+
+    /** The remote downloader's job list on that device (dl-list). */
+    fun dlList(p: Peer): List<JSONObject> {
+        val a = getJson(p, "dl-list", emptyList()).optJSONArray("jobs") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }
+    }
+
+    /** ep = dl-pause, dl-resume or dl-cancel. */
+    fun dlAction(p: Peer, ep: String, id: String) {
+        getJson(p, ep, listOf("id" to id))
     }
 
     fun roots(p: Peer): List<PeerEntry> {

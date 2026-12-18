@@ -690,19 +690,40 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
         val name = fileName.ifEmpty { display }
         val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
         val magnet = Torrents.magnet(s.optString("infoHash"), name, torrentTrackers(s))
-        var err: String? = null
-        act.runBusy("Asking ${p.name} to download…", {
-            try {
-                Peers.remoteDlAddTorrent(p, magnet, dir, display, idx)
-            } catch (e: Exception) {
-                err = e.message
+        fun send(picks: List<Int>) {
+            var err: String? = null
+            var jobId = ""
+            act.runBusy("Asking ${p.name} to download…", {
+                try {
+                    jobId = Peers.remoteDlAddTorrent(p, magnet, dir, display, idx, picks)
+                } catch (e: Exception) {
+                    err = e.message
+                }
+            }) {
+                if (err != null) act.overlay.showMessage(
+                    "Could not start it on ${p.name}", (err ?: "") +
+                        "\n\nNota: Shadow Explorer kat ${p.name} tu kena versi baru yang support download torrent dulu."
+                )
+                else {
+                    RemoteJobs.add(p, jobId, display, dir)
+                    act.overlay.showMessage(
+                        "Download started on ${p.name}",
+                        "Progress is in Add-ons → Downloads here (📡) and in Shadow Explorer on ${p.name}." +
+                            (if (picks.isEmpty()) "" else "\n${picks.size} subtitle files will be saved next to the video.")
+                    )
+                }
             }
-        }) {
-            if (err != null) act.overlay.showMessage(
-                "Could not start it on ${p.name}", (err ?: "") +
-                    "\n\nNota: Shadow Explorer kat ${p.name} tu kena versi baru yang support download torrent dulu."
+        }
+        // read the torrent's file list so abang can choose subtitle files, like a download in this device
+        withTorrentFiles(act, s, name) { files ->
+            val cand = if (files == null) emptyList() else Torrents.subCandidates(files, Torrents.pickVideo(files, idx))
+            if (cand.isEmpty()) send(emptyList())
+            else act.push(
+                SubPickScreen(
+                    act, "Choose subtitles to download", cand.map { SubPickScreen.Item(it.first, it.second, it.third) },
+                    cand.filter { SubPickScreen.likely(it.second) }.map { it.first }.toSet(), "Send with the chosen subtitles"
+                ) { picks -> send(picks) }
             )
-            else act.overlay.showMessage("Download started on ${p.name}", "Abang boleh tengok progress dalam Shadow Explorer di ${p.name} (Downloads for paired phones).")
         }
     }
     if (Build.VERSION.SDK_INT >= 33 &&

@@ -103,17 +103,38 @@ object TorrentFile {
                 val p = peers[i - 1]
                 act.push(PeerDirs.picker(act, p, null, "Folder on ${p.name}") { picked ->
                     val dir = picked.removePrefix("peer:").split('|').getOrElse(1) { "" }
-                    var err: String? = null
-                    act.runBusy("Asking ${p.name} to download…", {
-                        try {
-                            for (v in vs) Peers.remoteDlAddTorrent(p, Torrents.magnet(hash, File(fs.filePath(v)).nameWithoutExtension, trackers), dir, File(fs.filePath(v)).nameWithoutExtension, v)
-                        } catch (e: Exception) {
-                            err = e.message
+                    fun send(chosen: List<Int>) {
+                        var err: String? = null
+                        val ids = ArrayList<Pair<String, String>>()
+                        act.runBusy("Asking ${p.name} to download…", {
+                            try {
+                                for (v in vs) {
+                                    val nm = File(fs.filePath(v)).nameWithoutExtension
+                                    val mine = matchSubs(v).filter { it in chosen }
+                                    ids.add(Peers.remoteDlAddTorrent(p, Torrents.magnet(hash, nm, trackers), dir, nm, v, mine) to nm)
+                                }
+                            } catch (e: Exception) {
+                                err = e.message
+                            }
+                        }) {
+                            for ((id, nm) in ids) RemoteJobs.add(p, id, nm, dir)
+                            if (err != null) act.overlay.showMessage("Could not start it on ${p.name}", err ?: "")
+                            else act.overlay.showMessage(
+                                "Download started on ${p.name}",
+                                "Progress is in Add-ons → Downloads here (📡) and in Shadow Explorer on ${p.name}." +
+                                    (if (chosen.isEmpty()) "" else "\n${chosen.size} subtitle files will be saved next to the video.")
+                            )
                         }
-                    }) {
-                        if (err != null) act.overlay.showMessage("Could not start it on ${p.name}", err ?: "")
-                        else act.overlay.showMessage("Download started on ${p.name}", "Progress is in Shadow Explorer on ${p.name} (Downloads for paired phones). Subtitle files are not included; use Download subtitles only here if needed.")
                     }
+                    val cand = if (vs.size == 1) matchSubs(vs[0]) else subs
+                    if (cand.isEmpty()) send(emptyList())
+                    else act.push(
+                        SubPickScreen(
+                            act, "Choose subtitles to download",
+                            cand.map { SubPickScreen.Item(it, fs.filePath(it), fs.fileSize(it)) },
+                            cand.filter { SubPickScreen.likely(fs.filePath(it)) }.toSet(), "Send with the chosen subtitles"
+                        ) { picked2 -> send(picked2) }
+                    )
                 })
             }
         }

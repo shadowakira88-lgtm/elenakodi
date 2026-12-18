@@ -948,6 +948,7 @@ fun downloadsScreen(act: MainActivity): ListScreen {
             )
         }
         val fixed = out.size
+        out.addAll(RemoteJobs.entries(act) { self?.reload() })
         for (j in Downloads.list().reversed()) {
             val pct = if (j.size > 0) (j.done * 100 / j.size).toInt() else 0
             if (j.subsOnly) {
@@ -1102,10 +1103,16 @@ fun downloadsScreen(act: MainActivity): ListScreen {
     val tick = object : Runnable {
         override fun run() {
             if (act.current() === s && !act.overlay.isOpen && (Downloads.list().any { it.state == "active" } || AutoSubs.active().isNotEmpty())) s.reload()
-            if (act.current() === s) act.ui.postDelayed(this, 2000)
+            if (act.current() === s) {
+                RemoteJobs.refresh(act) { if (act.current() === s && !act.overlay.isOpen) s.reload() }
+                act.ui.postDelayed(this, 2000)
+            }
         }
     }
-    s.onShown = { act.ui.postDelayed(tick, 2000) }
+    s.onShown = {
+        RemoteJobs.refresh(act) { if (act.current() === s) s.reload() }
+        act.ui.postDelayed(tick, 2000)
+    }
     return s
 }
 
