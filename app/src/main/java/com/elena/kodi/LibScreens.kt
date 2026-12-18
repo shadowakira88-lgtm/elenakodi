@@ -19,19 +19,24 @@ private fun resume(path: String): Pair<String, Float> {
 }
 
 /** Search again and let abang pick the right title (applies to the whole show / every copy of the movie). */
-fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = Providers.defaultId, done: () -> Unit) {
+fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = Providers.defaultId, fileKey: String? = null, done: () -> Unit) {
     act.promptText(if (type == "series") "TV show name" else "Movie name", query) { q ->
-        val st = act.overlay.showMessage("Searching", "Looking up \"$q\"…", null)
+        act.overlay.showMessage("Searching", "Looking up \"$q\"…", null)
         Thread {
             val hits = LibScan.search(type, q, prov)
             act.ui.post {
                 act.overlay.dismiss()
-                val labels = hits.map { h -> h.name + (if (h.year.isNotEmpty()) " (${h.year})" else "") } + "None of these — show the file name"
-                act.overlay.showChoice("Which one is it?", labels, 0) { i ->
+                val labels = hits.map { h -> h.name + (if (h.year.isNotEmpty()) " (${h.year})" else "") } +
+                    "Search again with another name…" + "None of these — show the file name"
+                act.overlay.showChoice(if (hits.isEmpty()) "Nothing found for \"$q\"" else "Which one is it?", labels, 0) { i ->
+                    if (i == hits.size) {
+                        libFixMatch(act, type, q, prov, fileKey, done)
+                        return@showChoice
+                    }
                     val id = hits.getOrNull(i)?.id ?: ""
                     act.overlay.showMessage("Library", "Saving…", null)
                     Thread {
-                        LibScan.setFix(act, type, query, id)
+                        if (fileKey != null) LibScan.setFile(act, fileKey, type, id) else LibScan.setFix(act, type, query, id)
                         act.ui.post {
                             act.overlay.dismiss()
                             done()
@@ -40,7 +45,6 @@ fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = P
                 }
             }
         }.start()
-        st("Looking up \"$q\"…")
     }
 }
 
@@ -118,6 +122,9 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                     l.add("Play with VLC (built-in)" to { EngineOnce.set(); act.playPaths(paths, i) })
                     if (m != null) l.add("Watch trailer" to { LibScan.openTrailer(act, m) })
                     l.add("Fix match (wrong movie?)" to { libFixMatch(act, "movie", r.q, LibScan.providerFor(act, path)) { reload() } })
+                    l.add("Set content for this video only" to {
+                        libFixMatch(act, "movie", r.v.name.substringBeforeLast('.').let { n -> Meta.clean(n).first }, LibScan.providerFor(act, path), r.v.path) { reload() }
+                    })
                     l.add("File information" to {
                         act.overlay.showMessage(r.name, "File: ${r.v.path}\nSize: ${fmtSize(r.v.size)}")
                     })

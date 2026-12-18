@@ -23,6 +23,8 @@ object LibScan {
     private val metas = HashMap<String, JSONObject>()
     /** Folders the user set with "Set content": path -> (kind "movie"/"tv", provider id) */
     private val dirs = HashMap<String, Pair<String, String>>()
+    /** Files whose content the user set by hand ("Set content for this video only"): scans never change them. */
+    private val pins = HashSet<String>()
     private var loaded = false
 
     private fun store(ctx: android.content.Context) = File(ctx.filesDir, "library.json")
@@ -46,6 +48,7 @@ object LibScan {
             }
             val x = j.optJSONObject("fix") ?: JSONObject()
             for (k in x.keys()) fixes[k] = x.getString(k)
+            j.optJSONArray("pin")?.let { a -> for (i in 0 until a.length()) pins.add(a.getString(i)) }
         } catch (e: Exception) {
         }
     }
@@ -58,7 +61,7 @@ object LibScan {
             for ((k, v) in fixes) x.put(k, v)
             val dd = JSONObject()
             for ((k, v) in dirs) dd.put(k, JSONObject().put("kind", v.first).put("prov", v.second))
-            store(ctx).writeText(JSONObject().put("files", f).put("fix", x).put("dirs", dd).toString())
+            store(ctx).writeText(JSONObject().put("files", f).put("fix", x).put("dirs", dd).put("pin", org.json.JSONArray(pins.toList())).toString())
         } catch (e: Exception) {
         }
     }
@@ -87,6 +90,20 @@ object LibScan {
     }
 
     @Synchronized fun match(path: String): Match? = files[path]
+
+    @Synchronized fun isPinned(key: String) = key in pins
+
+    /** "Set content for this video only": [id] = "" shows the plain file name. */
+    fun setFile(ctx: android.content.Context, key: String, type: String, id: String) {
+        load(ctx)
+        synchronized(this) {
+            val old = files[key]
+            files[key] = Match(id, type, old?.s ?: 0, old?.e ?: 0, old?.query ?: "", old?.mod ?: 0L)
+            pins.add(key)
+        }
+        if (id.isNotEmpty()) meta(ctx, type, id, false)
+        save(ctx)
+    }
 
     // ------------------------------------------------------------ names
 
@@ -200,7 +217,7 @@ object LibScan {
         val vids = MediaDirs.videos(dir)
         val todo = vids.filter { v ->
             val m = match(v.path)
-            force || m == null || m.mod != v.modified
+            !isPinned(v.path) && (force || m == null || m.mod != v.modified)
         }
         if (todo.isEmpty()) return 0
         // one lookup per title, not per file
@@ -231,7 +248,7 @@ object LibScan {
      */
     fun scanNames(ctx: android.content.Context, dirKey: String, tv: Boolean, force: Boolean, items: List<Pair<String, String>>): Int {
         load(ctx)
-        val todo = items.filter { force || match(it.first) == null }
+        val todo = items.filter { !isPinned(it.first) && (force || match(it.first) == null) }
         if (todo.isEmpty()) return 0
         val cache = HashMap<String, String>()
         val prov = providerFor(ctx, dirKey)
@@ -259,7 +276,7 @@ object LibScan {
         synchronized(this) {
             fixes[fk] = id.ifEmpty { "-" }
             for ((p, m) in files.entries.toList()) {
-                if (m.type == type && norm(m.query) == norm(query)) files[p] = Match(id, m.type, m.s, m.e, m.query, m.mod)
+                if (m.type == type && norm(m.query) == norm(query) && p !in pins) files[p] = Match(id, m.type, m.s, m.e, m.query, m.mod)
             }
         }
         if (id.isNotEmpty()) meta(ctx, type, id, true)

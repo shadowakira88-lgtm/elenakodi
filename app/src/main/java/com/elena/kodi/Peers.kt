@@ -532,6 +532,10 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                                         })
                                     }
                                     l.add("Set content (information provider)" to { setContent() })
+                                    l.add("Set content for this video only" to {
+                                        libFixMatch(act, if (useTv) "series" else "movie", Meta.clean(e.name.substringBeforeLast('.')).first,
+                                            LibScan.providerFor(act, dirKey), "peer:${p.id}|${e.path}") { self?.refresh() }
+                                    })
                                     if (!offline) l.add("Test connection speed" to {
                                         var mbps = 0.0
                                         var err: String? = null
