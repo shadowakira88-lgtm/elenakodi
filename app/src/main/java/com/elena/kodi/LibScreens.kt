@@ -261,14 +261,14 @@ class LibEpisodesScreen(
 
 
 /** Kodi's "Set content": what the folder contains, and which information provider looks the details up. */
-class SetContentScreen(act: MainActivity, private val dir: String, private val name: String) :
+class SetContentScreen(act: MainActivity, private val dir: String, private val name: String, private val defTv: Boolean = false, private val onDone: (() -> Unit)? = null) :
     ListScreen(act, "Set content – $name", { emptyList() }) {
     private var kind: String
     private var prov: String
 
     init {
         val cur = LibScan.dirSetting(act, dir)
-        kind = cur?.first ?: run {
+        kind = cur?.first ?: if (dir.startsWith("peer:")) (if (defTv) "tv" else "movie") else run {
             val vids = MediaDirs.videos(dir).take(8)
             if (vids.isNotEmpty() && vids.all { LibScan.parseEpisode(File(it.path)) != null }) "tv" else "movie"
         }
@@ -335,6 +335,10 @@ class SetContentScreen(act: MainActivity, private val dir: String, private val n
             act.ui.post {
                 act.overlay.dismiss()
                 act.pop() // this dialog
+                if (onDone != null) {
+                    onDone.invoke()
+                    return@post
+                }
                 act.pop() // the list it was opened from
                 if (kind.isEmpty()) {
                     act.push(ListScreen(act, name) { videoEntries(act, MediaDirs.videos(dir)) }.enableDetail().also { it.saveHere = SItem(name, "dir", dir) })

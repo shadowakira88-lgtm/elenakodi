@@ -225,6 +225,33 @@ object LibScan {
         return todo.size
     }
 
+    /**
+     * Like [scan] but for a list of names, e.g. a folder on a paired device. items = (key, file name).
+     * Works without the files being reachable (the matches are kept, so the folder shows offline too).
+     */
+    fun scanNames(ctx: android.content.Context, dirKey: String, tv: Boolean, force: Boolean, items: List<Pair<String, String>>): Int {
+        load(ctx)
+        val todo = items.filter { force || match(it.first) == null }
+        if (todo.isEmpty()) return 0
+        val cache = HashMap<String, String>()
+        val prov = providerFor(ctx, dirKey)
+        for ((key, fname) in todo) {
+            val base = fname.substringBeforeLast('.')
+            val ep = if (tv) parseEpisode(File(fname)) else null
+            val type = if (ep != null) "series" else "movie"
+            val (title, year) = if (ep != null) Pair(ep.first, "") else Meta.clean(base)
+            val fk = "$type|${norm(title)}"
+            val id = synchronized(this) { fixes[fk] } ?: cache.getOrPut(fk) {
+                best(search(type, title, prov), title, year)?.id ?: ""
+            }
+            val realId = if (id == "-") "" else id
+            if (realId.isNotEmpty()) meta(ctx, type, realId, force)
+            synchronized(this) { files[key] = Match(realId, type, ep?.second ?: 0, ep?.third ?: 0, title, 0L) }
+        }
+        save(ctx)
+        return todo.size
+    }
+
     /** Fix match: every file with the same parsed title (a whole show) gets [id]. */
     fun setFix(ctx: android.content.Context, type: String, query: String, id: String) {
         load(ctx)
