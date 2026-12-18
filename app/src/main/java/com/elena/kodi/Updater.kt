@@ -115,7 +115,7 @@ object Updater {
             act.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}"))
             )
-            return "Allow 'Install unknown apps' for ElenaKodi, then tap Update again."
+            return "Allow 'Install unknown apps' for Shadow Kodi, then tap Update again."
         }
         val uri = FileProvider.getUriForFile(act, "${act.packageName}.fileprovider", f)
         val i = Intent(Intent.ACTION_VIEW)

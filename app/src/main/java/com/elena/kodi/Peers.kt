@@ -282,6 +282,57 @@ object Peers {
         throw Exception("Connection failed")
     }
 
+    /** PUT with a JSON body, same TLS/token scheme as [getJson]. */
+    private fun putJson(p: Peer, ep: String, body: JSONObject): JSONObject {
+        for (attempt in 0..1) {
+            val b = base(p, attempt == 1)
+            try {
+                val (h, port) = hostPort(b)
+                val c = URL("https", h, port, "/api/$ep").openConnection() as HttpsURLConnection
+                c.sslSocketFactory = factory(p)
+                c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+                c.connectTimeout = 6000
+                c.readTimeout = 15000
+                c.setRequestProperty("X-Token", p.token)
+                c.setRequestProperty("Content-Type", "application/json")
+                c.requestMethod = "PUT"
+                c.doOutput = true
+                try {
+                    c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                    val code = c.responseCode
+                    val txt = (if (code in 200..299) c.inputStream else c.errorStream)?.readBytes()?.toString(Charsets.UTF_8) ?: "{}"
+                    if (code == 401) throw IllegalStateException("Access denied: pair the devices again in Elena Explorer")
+                    if (code !in 200..299) throw IllegalStateException(try {
+                        JSONObject(txt).optString("error", "HTTP $code")
+                    } catch (e: Exception) {
+                        "HTTP $code"
+                    })
+                    return JSONObject(txt)
+                } finally {
+                    c.disconnect()
+                }
+            } catch (e: IllegalStateException) {
+                throw Exception(e.message)
+            } catch (e: Exception) {
+                good.remove(p.id)
+                if (attempt == 1) throw Exception("Connection to ${p.name} failed: ${e.message}")
+            }
+        }
+        throw Exception("Connection failed")
+    }
+
+    /**
+     * Asks a paired device (Shadow Explorer / ElenaKodi's "Shadow" pairing) to download a torrent itself,
+     * mirroring Shadow Browser's remote download API (dl-add). [dir] is a folder on the PAIRED device.
+     * Needs a Shadow Explorer new enough to understand `"kind":"torrent"` (ver 2+ with torrent support).
+     */
+    fun remoteDlAddTorrent(p: Peer, magnet: String, dir: String, title: String, fileIdx: Int = -1): String {
+        // no "name": the paired device saves the torrent's own file name (with the right extension)
+        val body = JSONObject().put("url", magnet).put("dir", dir).put("title", title).put("kind", "torrent").put("fileIdx", fileIdx)
+        val r = putJson(p, "dl-add", body)
+        return r.optString("id")
+    }
+
     fun roots(p: Peer): List<PeerEntry> {
         val a = getJson(p, "info", emptyList()).optJSONArray("roots") ?: return emptyList()
         return (0 until a.length()).map {

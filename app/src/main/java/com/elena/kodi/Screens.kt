@@ -1323,7 +1323,7 @@ fun playerPanel(act: MainActivity): PanelScreen {
 fun systemPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("Gamepad controls", "system", "Assign gamepad buttons and keys to player actions.", { act.push(controlsPanel(act)) }),
-        PRow("Version", item = infoItem("Version", "ElenaKodi ${BuildConfig.VERSION_NAME}"))
+        PRow("Version", item = infoItem("Version", "Shadow Kodi ${BuildConfig.VERSION_NAME}"))
     )
     return PanelScreen(act, "System", rows, "system", "Gamepad controls and about.")
 }
@@ -1407,7 +1407,7 @@ fun systemSettingsScreen(act: MainActivity): PanelScreen {
                     act.goHome()
                 }
             }),
-        navRow("DNS (this app only)", "system", "Use OpenDNS, Cloudflare, Google… only inside ElenaKodi. Other apps are not affected.", { act.push(dnsScreen(act)) }),
+        navRow("DNS (this app only)", "system", "Use OpenDNS, Cloudflare, Google… only inside Shadow Kodi. Other apps are not affected.", { act.push(dnsScreen(act)) }),
         navRow("Device & formats", "system", "Your chipset and which video formats it can play. Streams it can't play are hidden.", { act.push(deviceInfoScreen(act)) }),
         navRow("VPN (Proton)", "system", "Connect WireGuard VPN for this app only (Proton VPN config).", { act.push(vpnScreen(act)) }),
         navRow("Keypad mapping", "system", "Map D-pad, Confirm, Back and Menu for the app menus. Does not affect video controls.", { act.push(sysControlsPanel(act)) }),
@@ -1506,7 +1506,7 @@ fun updatePanel(act: MainActivity): PanelScreen {
             act.checkUpdate(true) { panel?.refreshAll() }
         },
         toggleItem("Check for updates on app start", { Prefs.autoUpdate }, { Prefs.autoUpdate = it }),
-        infoItem("Version", "ElenaKodi ${BuildConfig.VERSION_NAME}"),
+        infoItem("Version", "Shadow Kodi ${BuildConfig.VERSION_NAME}"),
         infoItem("Update source", "github.com/${Updater.REPO}")
     )
     val p = PanelScreen(act, "System update", items.map { PRow(it.title, item = it) }, "update", "Updates install over the current app and keep your settings.")

@@ -569,7 +569,7 @@ class AutoSubsService : Service() {
         }
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "autosubs") else @Suppress("DEPRECATION") Notification.Builder(this)
-        b.setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("ElenaKodi: making subtitles").setContentText(text)
+        b.setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Shadow Kodi: making subtitles").setContentText(text)
             .setOngoing(ongoing).setOnlyAlertOnce(true).setContentIntent(open)
         if (ongoing) b.setProgress(100, pct.coerceIn(0, 100), pct <= 0)
         return b.build()

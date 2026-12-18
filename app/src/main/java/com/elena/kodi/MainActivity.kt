@@ -177,7 +177,7 @@ class MainActivity : Activity() {
         var txt = ""
         runBusy("Reading log", { txt = Py.call("get_log") }) {
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "?" }
-            val full = "ElenaKodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n$txt"
+            val full = "Shadow Kodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n$txt"
             var where = ""
             try {
                 val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
@@ -195,7 +195,7 @@ class MainActivity : Activity() {
             if (share) {
                 val it = Intent(Intent.ACTION_SEND)
                 it.type = "text/plain"
-                it.putExtra(Intent.EXTRA_SUBJECT, "ElenaKodi addon log")
+                it.putExtra(Intent.EXTRA_SUBJECT, "Shadow Kodi addon log")
                 it.putExtra(Intent.EXTRA_TEXT, full.takeLast(200_000))
                 startActivity(Intent.createChooser(it, "Share addon log"))
             } else {

@@ -672,6 +672,39 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
         }
         act.overlay.showMessage("Download started", msg)
     }
+    val goLocal = {
+        // a torrent: read its file list first so abang can choose which subtitle files to get
+        val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
+        withTorrentFiles(act, s, fileName.ifEmpty { display }) { files ->
+            val cand = if (files == null) emptyList() else Torrents.subCandidates(files, Torrents.pickVideo(files, idx))
+            if (cand.isEmpty()) go(null)
+            else act.push(
+                SubPickScreen(
+                    act, "Choose subtitles to download", cand.map { SubPickScreen.Item(it.first, it.second, it.third) },
+                    cand.filter { SubPickScreen.likely(it.second) }.map { it.first }.toSet(), "Download with the chosen subtitles"
+                ) { picks -> go(picks) }
+            )
+        }
+    }
+    val goRemote = { p: Peer, dir: String ->
+        val name = fileName.ifEmpty { display }
+        val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
+        val magnet = Torrents.magnet(s.optString("infoHash"), name, torrentTrackers(s))
+        var err: String? = null
+        act.runBusy("Asking ${p.name} to download…", {
+            try {
+                Peers.remoteDlAddTorrent(p, magnet, dir, display, idx)
+            } catch (e: Exception) {
+                err = e.message
+            }
+        }) {
+            if (err != null) act.overlay.showMessage(
+                "Could not start it on ${p.name}", (err ?: "") +
+                    "\n\nNota: Shadow Explorer kat ${p.name} tu kena versi baru yang support download torrent dulu."
+            )
+            else act.overlay.showMessage("Download started on ${p.name}", "Abang boleh tengok progress dalam Shadow Explorer di ${p.name} (Downloads for paired phones).")
+        }
+    }
     if (Build.VERSION.SDK_INT >= 33 &&
         act.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
     ) {
@@ -681,17 +714,21 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
         go(null)
         return
     }
-    // a torrent: read its file list first so abang can choose which subtitle files to get
-    val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
-    withTorrentFiles(act, s, fileName.ifEmpty { display }) { files ->
-        val cand = if (files == null) emptyList() else Torrents.subCandidates(files, Torrents.pickVideo(files, idx))
-        if (cand.isEmpty()) go(null)
-        else act.push(
-            SubPickScreen(
-                act, "Choose subtitles to download", cand.map { SubPickScreen.Item(it.first, it.second, it.third) },
-                cand.filter { SubPickScreen.likely(it.second) }.map { it.first }.toSet(), "Download with the chosen subtitles"
-            ) { picks -> go(picks) }
-        )
+    val peers = Peers.all(act)
+    if (peers.isEmpty()) {
+        goLocal()
+        return
+    }
+    val labels = listOf("Download in this device") + peers.map { "Download at ${it.name}" }
+    act.overlay.showChoice("Download where?", labels, 0) { i ->
+        if (i == 0) goLocal()
+        else {
+            val p = peers[i - 1]
+            act.push(PeerDirs.picker(act, p, null, "Folder on ${p.name}") { picked ->
+                val path = picked.removePrefix("peer:").split('|').getOrElse(1) { "" }
+                goRemote(p, path)
+            })
+        }
     }
 }
 

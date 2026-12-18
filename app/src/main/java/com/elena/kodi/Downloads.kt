@@ -850,7 +850,7 @@ class DownloadService : Service() {
         )
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "dl") else @Suppress("DEPRECATION") Notification.Builder(this)
         return b.setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("ElenaKodi downloads")
+            .setContentTitle("Shadow Kodi downloads")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

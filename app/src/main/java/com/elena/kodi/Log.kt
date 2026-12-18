@@ -49,8 +49,8 @@ object ErrLog {
             } catch (e: Exception) {
                 ""
             }
-            val full = (if (kodi.isNotEmpty()) "===== KODI (Elena Player Scanner) =====\n$kodi\n\n===== ELENAKODI =====\n" else "") +
-                "ElenaKodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n" + tail(act) +
+            val full = (if (kodi.isNotEmpty()) "===== KODI (Elena Player Scanner) =====\n$kodi\n\n===== SHADOW KODI =====\n" else "") +
+                "Shadow Kodi $ver\nAndroid ${Build.VERSION.RELEASE} (${Build.MANUFACTURER} ${Build.MODEL})\n\n" + tail(act) +
                 "\n\n===== system log (this app) =====\n" + logcat()
             try {
                 val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
@@ -62,7 +62,7 @@ object ErrLog {
                 try {
                     val i = Intent(Intent.ACTION_SEND)
                     i.type = "text/plain"
-                    i.putExtra(Intent.EXTRA_SUBJECT, "ElenaKodi log")
+                    i.putExtra(Intent.EXTRA_SUBJECT, "Shadow Kodi log")
                     i.putExtra(Intent.EXTRA_TEXT, full.takeLast(200_000))
                     act.startActivity(Intent.createChooser(i, "Send log to Elena"))
                 } catch (e: Exception) {
