@@ -126,14 +126,25 @@ object Thumbs {
             if (bmp == null && isImg) {
                 try {
                     val src = path.substring(4)
+                    // decode a reduced size: posters can be thousands of pixels wide and would fill the memory
+                    fun opts(b: android.graphics.BitmapFactory.Options): android.graphics.BitmapFactory.Options {
+                        var sample = 1
+                        while (b.outWidth / (sample * 2) >= w * 2) sample *= 2
+                        return android.graphics.BitmapFactory.Options().also { it.inSampleSize = sample }
+                    }
                     val raw: Bitmap? = if (src.startsWith("file:")) {
-                        android.graphics.BitmapFactory.decodeFile(src.substring(5))
+                        val b = android.graphics.BitmapFactory.Options().also { it.inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeFile(src.substring(5), b)
+                        android.graphics.BitmapFactory.decodeFile(src.substring(5), opts(b))
                     } else {
                         val c = java.net.URL(src).openConnection() as java.net.HttpURLConnection
                         c.connectTimeout = 10000
                         c.readTimeout = 15000
                         c.setRequestProperty("User-Agent", "Kodi/21.0 ElenaKodi")
-                        c.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+                        val bytes = c.inputStream.use { it.readBytes() }
+                        val b = android.graphics.BitmapFactory.Options().also { it.inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, b)
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts(b))
                     }
                     if (raw != null) {
                         val tw = if (raw.width < w) raw.width else w
@@ -143,6 +154,8 @@ object Thumbs {
                         cache.put(ck, s)
                         bmp = s
                     }
+                } catch (e: OutOfMemoryError) {
+                    cache.evictAll()
                 } catch (e: Exception) {
                     // no image
                 }

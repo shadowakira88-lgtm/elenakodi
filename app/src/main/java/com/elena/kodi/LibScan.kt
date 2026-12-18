@@ -226,17 +226,26 @@ object LibScan {
         var n = 0
         for (v in todo) {
             progress(++n, todo.size)
-            val f = File(v.path)
-            val ep = if (tv) parseEpisode(f) else null
-            val type = if (ep != null) "series" else "movie"
-            val (title, year) = if (ep != null) Pair(ep.first, "") else Meta.clean(f.nameWithoutExtension)
-            val fk = "$type|${norm(title)}"
-            val id = synchronized(this) { fixes[fk] } ?: cache.getOrPut(fk) {
-                best(search(type, title, prov), title, year)?.id ?: ""
+            try {
+                val f = File(v.path)
+                val ep = if (tv) parseEpisode(f) else null
+                val type = if (ep != null) "series" else "movie"
+                val (title, year) = if (ep != null) Pair(ep.first, "") else Meta.clean(f.nameWithoutExtension)
+                val fk = "$type|${norm(title)}"
+                val id = synchronized(this) { fixes[fk] } ?: cache.getOrPut(fk) {
+                    best(search(type, title, prov), title, year)?.id ?: ""
+                }
+                val realId = if (id == "-") "" else id
+                if (realId.isNotEmpty()) meta(ctx, type, realId, force)
+                synchronized(this) { files[v.path] = Match(realId, type, ep?.second ?: 0, ep?.third ?: 0, title, v.modified) }
+            } catch (e: OutOfMemoryError) {
+                synchronized(this) { metas.clear() }
+                System.gc()
+            } catch (e: Exception) {
+                ErrLog.append(ctx, "[library] ${v.path}: $e")
             }
-            val realId = if (id == "-") "" else id
-            if (realId.isNotEmpty()) meta(ctx, type, realId, force)
-            synchronized(this) { files[v.path] = Match(realId, type, ep?.second ?: 0, ep?.third ?: 0, title, v.modified) }
+            // keep the work done so far: if the app is closed halfway, the next scan continues from here
+            if (n % 10 == 0) save(ctx)
         }
         save(ctx)
         return todo.size

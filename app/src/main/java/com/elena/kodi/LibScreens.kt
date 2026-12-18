@@ -71,7 +71,7 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                 LibScan.scan(act, path, tv, force) { i, total ->
                     act.ui.post { subTv.text = "Looking up titles online… $i / $total" }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 0
             }
             act.ui.post {
