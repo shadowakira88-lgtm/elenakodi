@@ -436,6 +436,52 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** For long text such as an API key: type it, send it from the phone's browser, or read it from a file. */
+    fun promptLong(title: String, default: String, cb: (String) -> Unit) {
+        overlay.showChoice(
+            title,
+            listOf("Type it here", "Send it from my phone (open a web page)", "Read it from a text file (Download/elena-key.txt)"), 0
+        ) { i ->
+            when (i) {
+                0 -> promptText(title, default, cb)
+                1 -> {
+                    val ip = TextInbox.lanIp()
+                    if (ip == null) {
+                        overlay.showMessage(title, "No Wi-Fi / LAN address found. Connect this device to the same network as your phone first.", "OK", true)
+                        return@showChoice
+                    }
+                    val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+                    overlay.showMessage(
+                        title,
+                        "On your phone (same Wi-Fi) open this address in the browser:\n\nhttp://$ip:8765\n\nPaste the text there and press Send. Waiting…",
+                        null
+                    )
+                    overlay.setOnCancel { stop.set(true) }
+                    TextInbox.receive(8765, { stop.get() }, { t ->
+                        ui.post {
+                            overlay.setOnCancel(null)
+                            overlay.dismiss()
+                            cb(t)
+                        }
+                    }, { e ->
+                        ui.post {
+                            overlay.setOnCancel(null)
+                            overlay.showMessage(title, "Could not start: $e", "OK", true)
+                        }
+                    })
+                }
+                else -> {
+                    val t = TextInbox.fromFile()
+                    if (t == null) overlay.showMessage(
+                        title,
+                        "Put a text file named elena-key.txt in this device's Download folder (send it with ElenaExplorer). The key goes on the first line.",
+                        "OK", true
+                    ) else cb(t)
+                }
+            }
+        }
+    }
+
     fun runBusy(title: String, work: () -> Unit, done: () -> Unit = {}) {
         statusUpdater = overlay.showMessage(title, "Please wait…", null)
         Thread {

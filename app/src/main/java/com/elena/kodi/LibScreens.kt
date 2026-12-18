@@ -316,7 +316,7 @@ class SetContentScreen(act: MainActivity, private val dir: String, private val n
                 if (p?.needsKey == true) (if (p.key.isEmpty()) "API key needed" else "API key set ✔") else ""
             ) {
                 if (p == null) return@Entry
-                if (p.needsKey) act.promptText("${p.name} – API key", p.key.ifEmpty { "" }) { k ->
+                if (p.needsKey) act.promptLong("${p.name} – API key", p.key.ifEmpty { "" }) { k ->
                     Providers.setKey(p.id, k)
                     reload()
                 } else act.overlay.showMessage("Settings", "${p.name} has no settings.")
@@ -402,7 +402,7 @@ class ProvidersScreen(act: MainActivity) : ListScreen(act, "Information provider
                             Providers.remove(act, p.id)
                             reload()
                         }
-                        else -> if (items[i].startsWith("API key")) act.promptText("${p.name} – API key", p.key) { k ->
+                        else -> if (items[i].startsWith("API key")) act.promptLong("${p.name} – API key", p.key) { k ->
                             Providers.setKey(p.id, k)
                             reload()
                         }

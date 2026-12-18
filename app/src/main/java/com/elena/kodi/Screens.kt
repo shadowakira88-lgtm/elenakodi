@@ -1298,7 +1298,7 @@ fun playerPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
         toggleItem("AI subtitles: use the cloud (Groq, much faster, needs internet)", { Prefs.aiCloud }, { Prefs.aiCloud = it }),
         actionItem("Groq API key (free at console.groq.com)", { if (Prefs.groqKey.isEmpty()) "not set" else "set" }) {
-            act.promptText("Groq API key", Prefs.groqKey) { Prefs.groqKey = it.trim() }
+            act.promptLong("Groq API key", Prefs.groqKey) { Prefs.groqKey = it.trim() }
         },
         toggleItem("Auto-load external subtitles (.srt .vtt .ass)", { Prefs.subExt }, { Prefs.subExt = it }),
         toggleItem("Turn subtitles on automatically", { Prefs.subAuto }, { Prefs.subAuto = it }),
