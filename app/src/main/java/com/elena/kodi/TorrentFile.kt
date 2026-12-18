@@ -62,8 +62,8 @@ object TorrentFile {
             }
         }
 
-        /** Starts the downloads; when the torrent has subtitle files abang first picks which ones to get. */
-        fun download(vs: List<Int>) {
+        /** Starts the downloads here; when the torrent has subtitle files abang first picks which ones to get. */
+        fun downloadHere(vs: List<Int>) {
             val cand = if (vs.size == 1) matchSubs(vs[0]) else subs
             val start: (List<Int>) -> Unit = { picked ->
                 var msg = ""
@@ -86,6 +86,36 @@ object TorrentFile {
                     cand.filter { SubPickScreen.likely(fs.filePath(it)) }.toSet(), "Download with the chosen subtitles", start
                 )
             )
+        }
+
+        /** Here, or at a paired device (its Shadow Explorer downloads the chosen videos). */
+        fun download(vs: List<Int>) {
+            val peers = Peers.all(act)
+            if (peers.isEmpty()) {
+                downloadHere(vs)
+                return
+            }
+            act.overlay.showChoice("Download where?", listOf("Download in this device") + peers.map { "Download at ${it.name}" }, 0) { i ->
+                if (i == 0) {
+                    downloadHere(vs)
+                    return@showChoice
+                }
+                val p = peers[i - 1]
+                act.push(PeerDirs.picker(act, p, null, "Folder on ${p.name}") { picked ->
+                    val dir = picked.removePrefix("peer:").split('|').getOrElse(1) { "" }
+                    var err: String? = null
+                    act.runBusy("Asking ${p.name} to download…", {
+                        try {
+                            for (v in vs) Peers.remoteDlAddTorrent(p, Torrents.magnet(hash, File(fs.filePath(v)).nameWithoutExtension, trackers), dir, File(fs.filePath(v)).nameWithoutExtension, v)
+                        } catch (e: Exception) {
+                            err = e.message
+                        }
+                    }) {
+                        if (err != null) act.overlay.showMessage("Could not start it on ${p.name}", err ?: "")
+                        else act.overlay.showMessage("Download started on ${p.name}", "Progress is in Shadow Explorer on ${p.name} (Downloads for paired phones). Subtitle files are not included; use Download subtitles only here if needed.")
+                    }
+                })
+            }
         }
 
         act.push(ListScreen(act, ti.name()) {

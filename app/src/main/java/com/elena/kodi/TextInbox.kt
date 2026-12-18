@@ -16,8 +16,8 @@ object TextInbox {
     }
 
     private val PAGE = """<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Send text to ElenaKodi</title></head><body style="font-family:sans-serif;margin:20px">
-<h3>Send text to ElenaKodi</h3><form method=post><textarea name=t rows=6 style="width:100%;font-size:16px" autofocus></textarea>
+<title>Send text to Shadow Kodi</title></head><body style="font-family:sans-serif;margin:20px">
+<h3>Send text to Shadow Kodi</h3><form method=post><textarea name=t rows=6 style="width:100%;font-size:16px" autofocus></textarea>
 <br><br><button style="font-size:18px;padding:10px 24px">Send</button></form></body></html>"""
 
     /** Waits (until [stop] is true or 10 minutes pass) for one text posted from a browser on the same Wi-Fi. */

@@ -214,7 +214,7 @@ fun dnsScreen(act: MainActivity): ListScreen {
     val s = ListScreen(act, "DNS (this app only)") {
         val out = ArrayList<Entry>()
         val cur = AppDns.preset()
-        out.add(Entry("In-app DNS: " + (if (Prefs.dnsOn) "ON" else "OFF"), if (Prefs.dnsOn) "Lookups inside ElenaKodi use ${cur?.name}. Tap to turn off." else "Using the phone's normal DNS. Tap to turn on.") {
+        out.add(Entry("In-app DNS: " + (if (Prefs.dnsOn) "ON" else "OFF"), if (Prefs.dnsOn) "Lookups inside Shadow Kodi use ${cur?.name}. Tap to turn off." else "Using the phone's normal DNS. Tap to turn on.") {
             Prefs.dnsOn = !Prefs.dnsOn
             AppDns.clearCache()
             self?.reload()
