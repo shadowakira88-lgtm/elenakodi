@@ -81,13 +81,23 @@ fun liveTvScreen(act: MainActivity): AsyncList {
         val out = ArrayList<Entry>()
         out.add(
             Entry(
-                "Astro GO", "Your own Astro subscription · opens the Astro app (login required)"
+                "Astro GO", "Astro's free + subscribed channels · opens the Astro app (free guest mode + login)"
             ) { LiveTv.openAppOrStore(act, emptyList(), "Astro GO") }
         )
         out.add(
             Entry(
-                "Unifi TV", "Your own Unifi TV subscription · opens the Unifi TV app (login required)"
+                "Unifi TV", "Unifi's 16 free channels + subscribed ones · opens the Unifi TV app (free account needed)"
             ) { LiveTv.openAppOrStore(act, listOf("com.tm.unifitv.mobile"), "Unifi TV 2.0") }
+        )
+        out.add(
+            Entry(
+                "Tonton", "Media Prima's TV3/ntv7/8TV/TV9 catch-up and some live, free to watch · opens the Tonton app"
+            ) { LiveTv.openAppOrStore(act, listOf("my.com.tonton.mobile"), "Tonton") }
+        )
+        out.add(
+            Entry(
+                "RTMKlik", "RTM's own app: TV1, TV2, Okey, Berita RTM, TV Sukan, TV6, Parlimen · free, no account needed"
+            ) { LiveTv.openAppOrStore(act, emptyList(), "RTMKlik") }
         )
         try {
             val channels = LiveTv.fetchMalaysia()
