@@ -39,7 +39,9 @@ object LiveTv {
                 line.isEmpty() || line.startsWith("#") -> {
                 }
                 else -> {
-                    if (name.isNotEmpty() && seen.add(name)) out.add(TvChannel(name, line, referer, "Malaysia Free TV"))
+                    // skip entries that are not Malaysian free-to-air channels, just tagged "my" by mistake upstream
+                    val notMalaysian = name.contains("Vietnam", true) || name.contains("CinemaWorld", true)
+                    if (name.isNotEmpty() && !notMalaysian && seen.add(name)) out.add(TvChannel(name, line, referer, "Malaysia Free TV"))
                     name = ""
                     referer = ""
                 }
