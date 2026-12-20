@@ -200,7 +200,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private val subScroll = ScrollView(act)
     private val menuViews = ArrayList<FocusRow>()
     private val menuTexts = ArrayList<android.widget.TextView>()
-    private val labels = listOf("Movies", "TV shows", "Download", "Add-ons", "Shadow")
+    private val labels = listOf("Video", "TV Channel", "Download", "Add-ons", "Shadow")
     private var cur = 0
 
     override val view: View get() = root
@@ -306,56 +306,6 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         return t
     }
 
-    /** "● Folder" — green dot when the paired device answers, grey when it is offline / not checked yet. */
-    private fun peerLabel(name: String, online: Boolean?): CharSequence {
-        val sp = android.text.SpannableString("\u25CF  $name")
-        val c = when (online) {
-            true -> android.graphics.Color.parseColor("#3FD16B")
-            false -> android.graphics.Color.parseColor("#6B7280")
-            null -> android.graphics.Color.parseColor("#4B5563")
-        }
-        sp.setSpan(android.text.style.ForegroundColorSpan(c), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        return sp
-    }
-
-    private fun folderEntries(kind: String) {
-        val peerRows = ArrayList<Triple<TextView, String, String>>()
-        for (d in MediaDirs.get(kind)) {
-            if (d.startsWith("peer:")) {
-                val label = PeerDirs.label(d)
-                val pid = PeerDirs.peerId(d)
-                val t = sub(peerLabel(label, Peers.online[pid])) { PeerDirs.open(act, d, label, kind == "tv") }
-                peerRows.add(Triple(t, pid, label))
-            } else {
-                val nm = File(d).name.ifEmpty { d }
-                sub(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) }
-            }
-        }
-        // folders made with "Add to…" show up here directly, like the library folders
-        Saved.folder(kind, emptyList())?.let { root ->
-            for (f in root.folders) sub(f.name) { act.push(savedScreen(act, kind, listOf(f.name))) }
-            if (root.items.isNotEmpty()) sub(if (kind == "movies") "Other saved movies" else "Other saved shows") {
-                act.push(savedScreen(act, kind, emptyList()))
-            }
-        }
-        // re-check every time the Movies / TV shows menu is opened
-        if (peerRows.isNotEmpty()) {
-            val myCur = cur
-            Peers.checkOnline(act, peerRows.map { it.second }.distinct()) { id, ok ->
-                if (cur != myCur) return@checkOnline
-                for ((t, pid, name) in peerRows) if (pid == id) t.text = peerLabel(name, ok)
-            }
-        }
-        sub("Browse…") {
-            if (!act.hasAccess()) {
-                act.requestAccess()
-            } else {
-                val t = if (kind == "movies") "Browse for movies" else "Browse for TV shows"
-                act.push(FolderPickerScreen(act, t, withPeers = true) { path -> MediaDirs.add(kind, path) })
-            }
-        }
-    }
-
     override fun onContext() {
         val labels = listOf(if (Prefs.vr) "Turn VR Mode OFF" else "Turn VR Mode ON", vpnLabel(), "Check for updates")
         act.overlay.showChoice("Options", labels, -1) { i ->
@@ -389,8 +339,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         subBox.removeAllViews()
         for ((k, t) in menuTexts.withIndex()) t.setTextColor(if (k == i) Col.ACCENT else Col.TEXT)
         when (i) {
-            0 -> folderEntries("movies")
-            1 -> folderEntries("tv")
+            0 -> {
+                sub("Movies") { act.push(folderMenuScreen(act, "movies", "Movies")) }
+                sub("TV series") { act.push(folderMenuScreen(act, "tv", "TV series")) }
+            }
+            1 -> sub("Channel") { act.push(liveTvScreen(act)) }
             2 -> {
                 sub("Link") { act.push(savedScreen(act, "link", emptyList())) }
                 sub("Downloads") { act.push(downloadsScreen(act)) }
@@ -916,6 +869,53 @@ fun videoListScreen(act: MainActivity, title: String, vids: List<VideoItem>, met
         if (vids.isEmpty()) listOf(Entry("No videos found", "Check the folder in Settings → Media") {})
         else videoEntries(act, vids, meta)
     }.enableDetail()
+
+/** Video → Movies / TV series, and the Channel menu: same folder list Home used to show inline, now as its own screen. */
+fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen {
+    lateinit var self: ListScreen
+    self = ListScreen(act, title) {
+        val out = ArrayList<Entry>()
+        val peerIds = ArrayList<Pair<Int, String>>() // index in out -> peer id, for the async online refresh
+        for (d in MediaDirs.get(kind)) {
+            if (d.startsWith("peer:")) {
+                val label = PeerDirs.label(d)
+                val pid = PeerDirs.peerId(d)
+                val online = Peers.online[pid]
+                out.add(
+                    Entry(
+                        label,
+                        when (online) { true -> "Online"; false -> "Offline"; null -> "Checking…" }
+                    ) { PeerDirs.open(act, d, label, kind == "tv") }
+                )
+                peerIds.add(out.size - 1 to pid)
+            } else {
+                val nm = File(d).name.ifEmpty { d }
+                out.add(Entry(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) })
+            }
+        }
+        Saved.folder(kind, emptyList())?.let { root ->
+            for (f in root.folders) out.add(Entry(f.name) { act.push(savedScreen(act, kind, listOf(f.name))) })
+            if (root.items.isNotEmpty()) {
+                out.add(Entry(if (kind == "movies") "Other saved movies" else "Other saved shows") {
+                    act.push(savedScreen(act, kind, emptyList()))
+                })
+            }
+        }
+        out.add(Entry("Browse…") {
+            if (!act.hasAccess()) {
+                act.requestAccess()
+            } else {
+                val t = if (kind == "movies") "Browse for movies" else "Browse for TV shows"
+                act.push(FolderPickerScreen(act, t, withPeers = true) { path -> MediaDirs.add(kind, path) })
+            }
+        })
+        if (peerIds.isNotEmpty()) {
+            Peers.checkOnline(act, peerIds.map { it.second }.distinct()) { _, _ -> act.ui.post { self.reload() } }
+        }
+        out
+    }
+    return self
+}
 
 /** Movies: flat list of all videos. TV shows: grouped by sub-folder (series). */
 fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: String): ListScreen {
