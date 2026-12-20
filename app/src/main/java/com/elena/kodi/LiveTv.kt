@@ -101,6 +101,11 @@ fun liveTvScreen(act: MainActivity): AsyncList {
                 "RTMKlik", "RTM's own app: TV1, TV2, Okey, Berita RTM, TV Sukan, TV6, Parlimen · free, no account needed"
             ) { LiveTv.openAppOrStore(act, emptyList(), "RTMKlik") }
         )
+        out.add(
+            Entry(
+                "YouTube Live", "Channels that broadcast openly on YouTube — plays here in Shadow Kodi, no app switch"
+            ) { act.push(youtubeLiveScreen(act)) }
+        )
         try {
             val channels = LiveTv.fetchMalaysia()
             for (c in channels) {

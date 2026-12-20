@@ -10,6 +10,10 @@ chaquopy {
     defaultConfig {
         version = "3.11"
         buildPython("python3")
+        pip {
+            // extracts a playable stream URL from a YouTube link/channel — pure-Python, no compiled deps
+            install("yt-dlp")
+        }
     }
 }
 
