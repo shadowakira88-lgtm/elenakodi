@@ -39,9 +39,10 @@ object LiveTv {
                 line.isEmpty() || line.startsWith("#") -> {
                 }
                 else -> {
-                    // skip entries that are not Malaysian free-to-air channels, just tagged "my" by mistake upstream
-                    val notMalaysian = name.contains("Vietnam", true) || name.contains("CinemaWorld", true)
-                    if (name.isNotEmpty() && !notMalaysian && seen.add(name)) out.add(TvChannel(name, line, referer, "Malaysia Free TV"))
+                    // skip entries that are not real Malaysian free-to-air TV channels (mistagged "my", or a short-clip channel, not a channel)
+                    val notRealChannel = name.contains("Vietnam", true) || name.contains("CinemaWorld", true) ||
+                        name.contains("Upin", true)
+                    if (name.isNotEmpty() && !notRealChannel && seen.add(name)) out.add(TvChannel(name, line, referer, "Malaysia Free TV"))
                     name = ""
                     referer = ""
                 }
@@ -81,16 +82,6 @@ fun liveTvScreen(act: MainActivity): AsyncList {
     lateinit var self: AsyncList
     self = AsyncList(act, "Live TV") {
         val out = ArrayList<Entry>()
-        out.add(
-            Entry(
-                "Astro GO", "Astro's free + subscribed channels · opens the Astro app (free guest mode + login)"
-            ) { LiveTv.openAppOrStore(act, emptyList(), "Astro GO") }
-        )
-        out.add(
-            Entry(
-                "Unifi TV", "Unifi's 16 free channels + subscribed ones · opens the Unifi TV app (free account needed)"
-            ) { LiveTv.openAppOrStore(act, listOf("com.tm.unifitv.mobile"), "Unifi TV 2.0") }
-        )
         out.add(
             Entry(
                 "Tonton", "Media Prima's TV3/ntv7/8TV/TV9 catch-up and some live, free to watch · opens the Tonton app"
