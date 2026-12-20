@@ -84,16 +84,6 @@ fun liveTvScreen(act: MainActivity): AsyncList {
         val out = ArrayList<Entry>()
         out.add(
             Entry(
-                "Tonton", "Media Prima's TV3/ntv7/8TV/TV9 catch-up and some live, free to watch · opens the Tonton app"
-            ) { LiveTv.openAppOrStore(act, listOf("my.com.tonton.mobile"), "Tonton") }
-        )
-        out.add(
-            Entry(
-                "RTMKlik", "RTM's own app: TV1, TV2, Okey, Berita RTM, TV Sukan, TV6, Parlimen · free, no account needed"
-            ) { LiveTv.openAppOrStore(act, emptyList(), "RTMKlik") }
-        )
-        out.add(
-            Entry(
                 "YouTube Live", "Channels that broadcast openly on YouTube — plays here in Shadow Kodi, no app switch"
             ) { act.push(youtubeLiveScreen(act)) }
         )
