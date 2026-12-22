@@ -327,31 +327,35 @@ object Meta {
         c.connectTimeout = 10000
         c.readTimeout = 20000
         c.setRequestProperty("User-Agent", "ElenaKodi/1.0 (Android)")
-        if (c.responseCode !in 200..299) {
+        if (c.responseCode !in 200..299) false else saveBytes(c.inputStream.use { it.readBytes() }, f, maxW)
+    } catch (e: Exception) {
+        false
+    } catch (e: OutOfMemoryError) {
+        false
+    }
+
+    /** Decodes a picture, shrinks it to [maxW] pixels wide and writes it as JPEG to [f]. */
+    fun saveBytes(bytes: ByteArray, f: File, maxW: Int): Boolean = try {
+        val bo = android.graphics.BitmapFactory.Options().also { it.inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bo)
+        if (bytes.size > 40_000_000 || bo.outWidth <= 0) {
             false
         } else {
-            val bytes = c.inputStream.use { it.readBytes() }
-            val bo = android.graphics.BitmapFactory.Options().also { it.inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bo)
-            if (bytes.size > 40_000_000 || bo.outWidth <= 0) {
+            var sample = 1
+            while (bo.outWidth / (sample * 2) >= maxW) sample *= 2
+            val raw = android.graphics.BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().also { it.inSampleSize = sample }
+            )
+            if (raw == null) {
                 false
             } else {
-                var sample = 1
-                while (bo.outWidth / (sample * 2) >= maxW) sample *= 2
-                val raw = android.graphics.BitmapFactory.decodeByteArray(
-                    bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().also { it.inSampleSize = sample }
-                )
-                if (raw == null) {
-                    false
-                } else {
-                    val bmp = if (raw.width > maxW) {
-                        android.graphics.Bitmap.createScaledBitmap(raw, maxW, (raw.height * maxW / raw.width.toFloat()).toInt().coerceAtLeast(1), true)
-                    } else raw
-                    f.outputStream().use { o -> bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o) }
-                    if (bmp !== raw) raw.recycle()
-                    bmp.recycle()
-                    f.length() > 1000
-                }
+                val bmp = if (raw.width > maxW) {
+                    android.graphics.Bitmap.createScaledBitmap(raw, maxW, (raw.height * maxW / raw.width.toFloat()).toInt().coerceAtLeast(1), true)
+                } else raw
+                f.outputStream().use { o -> bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, o) }
+                if (bmp !== raw) raw.recycle()
+                bmp.recycle()
+                f.length() > 1000
             }
         }
     } catch (e: Exception) {

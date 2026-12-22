@@ -578,6 +578,7 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                             Entry(
                                 e.name, "Folder", ref = if (setting == null) MetaRef(e.name, tv, null, true, null) else null,
                                 save = SItem(e.name, "peerdir", "${p.id}|${e.path}"),
+                                pinKey = "peer:${p.id}|${e.path}",
                                 menu = {
                                     val l = ArrayList<Pair<String, () -> Unit>>()
                                     l.add("Open" to { act.push(peerFolderScreen(act, p, e.path, e.name, tv)) })
@@ -593,9 +594,8 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                                         l.add("Set content for this video only" to {
                                             metaFolderFix(act, fref, fq, Providers.defaultId, true) { self?.refresh() }
                                         })
-                                        l.add("Change poster (search online)" to { metaFolderImage(act, fref, true, fq) { self?.refresh() } })
-                                        l.add("Change wallpaper (search online)" to { metaFolderImage(act, fref, false, fq) { self?.refresh() } })
                                     }
+                                    l.addAll(pinMenu(act, "peer:${p.id}|${e.path}", Meta.clean(e.name).first, tv) { self?.refresh() })
                                     l
                                 }
                             ) { act.push(peerFolderScreen(act, p, e.path, e.name, tv)) }
@@ -686,6 +686,7 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                                 ?: m?.optString("description") ?: "",
                             ref = if (setting == null) MetaRef(e.name.substringBeforeLast('.'), tv, null, false, e.name) else null,
                             save = SItem(e.name.substringBeforeLast('.'), "peerfile", "${p.id}|${e.path}"),
+                            pinKey = "peer:${p.id}|${e.path}",
                             menu = {
                                 val l = ArrayList<Pair<String, () -> Unit>>()
                                 l.add("Play" to play)
@@ -705,6 +706,7 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                                     libFixMatch(act, if (useTv) "series" else "movie", Meta.clean(e.name.substringBeforeLast('.')).first,
                                         LibScan.providerFor(act, dirKey), "peer:${p.id}|${e.path}") { self?.refresh() }
                                 })
+                                l.addAll(pinMenu(act, "peer:${p.id}|${e.path}", mt?.query?.ifEmpty { null } ?: Meta.clean(e.name.substringBeforeLast('.')).first, useTv) { self?.refresh() })
                                 if (!offline) l.add("Test connection speed" to {
                                     var mbps = 0.0
                                     var err: String? = null
@@ -736,7 +738,6 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                     )
                 }
                 if (out.none { !it.title.endsWith("is offline") }) out.add(Entry("No videos or folders here", path) {})
-                if (season == null) out.add(Entry("Set content for this folder", "Movies or TV shows, with an information provider like Kodi") { setContent() })
             }
         } catch (e: Exception) {
             out.add(Entry("Cannot open ${p.name}", e.message ?: e.toString()) {

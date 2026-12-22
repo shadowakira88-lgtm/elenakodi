@@ -63,6 +63,8 @@ class Entry(
     val ref: MetaRef? = null,
     val menu: (() -> List<Pair<String, () -> Unit>>)? = null,
     val save: SItem? = null,
+    /** Identifies the folder / video for its own poster and wallpaper (see ImgPins). */
+    val pinKey: String? = null,
     val onClick: () -> Unit
 )
 
@@ -477,7 +479,7 @@ class EntryCell(c: Context) : LinearLayout(c) {
         } else {
             pb.visibility = View.GONE
         }
-        val th = e.thumb
+        val th = e.pinKey?.let { k -> ImgPins.get(context, k).let { it.second ?: it.first } } ?: e.thumb
         if (th != null && Prefs.thumbs) {
             iv.visibility = View.VISIBLE
             iv.tag = th
@@ -715,8 +717,9 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         dTitle.text = e.title
         dInfo.text = e.sub
         dPlot.text = e.plot
-        showPoster(e.poster ?: e.thumb, g)
-        showFanart(e.fanart, g)
+        val pin = e.pinKey?.let { ImgPins.get(act, it) }
+        showPoster(pin?.first ?: e.poster ?: e.thumb, g)
+        showFanart(pin?.second ?: e.fanart, g)
         val ref = e.ref
         if (ref != null && Prefs.metaOn) {
             Meta.lookupAsync(act, ref) { m ->
@@ -725,8 +728,8 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
                     val l = m.line()
                     if (l.isNotEmpty()) dInfo.text = l
                     if (m.plot.isNotEmpty()) dPlot.text = m.plot
-                    if (m.poster != null) showPoster(m.poster, g)
-                    if (m.fanart != null) showFanart(m.fanart, g)
+                    if (m.poster != null && pin?.first == null) showPoster(m.poster, g)
+                    if (m.fanart != null && pin?.second == null) showFanart(m.fanart, g)
                 }
             }
         }
@@ -833,6 +836,7 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
             videoPath = v.path,
             ref = ref,
             save = SItem(name, "file", v.path, "", v.path),
+            pinKey = v.path,
             menu = {
                 val l = ArrayList<Pair<String, () -> Unit>>()
                 l.add(Pair("Play") { act.playPaths(paths, i) })
@@ -847,6 +851,7 @@ fun videoEntries(act: MainActivity, vids: List<VideoItem>, meta: Boolean = true)
                 })
                 l.add(Pair("Add to…") { act.saveTo(SItem(name, "file", v.path, "", v.path)) })
                 l.add(Pair("Open with another installed app") { openExternal(act, v.path, name) })
+                l.addAll(pinMenu(act, v.path, Meta.clean(name).first, false) { (act.current() as? ListScreen)?.reload() })
                 if (ref != null) {
                     if (parent != null) l.add(Pair("Set content (information provider)") {
                         act.push(SetContentScreen(act, parent, File(parent).name))
@@ -892,8 +897,9 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
                                 "Set content (information provider)" to {
                                     act.push(SetContentScreen(act, dkey, label, kind == "tv") { PeerDirs.open(act, d, label, kind == "tv") })
                                 }
-                            )
-                        }
+                            ) + pinMenu(act, dkey, Meta.clean(label).first, kind == "tv") { self.reload() }
+                        },
+                        pinKey = dkey
                     ) { PeerDirs.open(act, d, label, kind == "tv") }
                 )
                 peerIds.add(out.size - 1 to pid)
@@ -908,8 +914,9 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
                                 "Set content (information provider)" to {
                                     act.push(SetContentScreen(act, d, nm, kind == "tv") { act.push(mediaFolderScreen(act, kind, nm, d)) })
                                 }
-                            )
-                        }
+                            ) + pinMenu(act, d, Meta.clean(nm).first, kind == "tv") { self.reload() }
+                        },
+                        pinKey = d
                     ) { act.push(mediaFolderScreen(act, kind, nm, d)) }
                 )
             }
@@ -967,6 +974,7 @@ fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: Strin
                         title = s, sub = "${eps.size} episodes", videoPath = eps.first().path,
                         ref = MetaRef(s, true, base + s, true, null),
                         save = SItem(s, "dir", base + s),
+                        pinKey = base + s,
                         menu = {
                             val fref = MetaRef(s, true, base + s, true, null)
                             val fq = Meta.clean(s).first
@@ -974,10 +982,8 @@ fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: Strin
                             listOf(
                                 "Open" to { act.push(videoListScreen(act, s, eps, false)) },
                                 "Search this show online (wrong show?)" to { metaFolderFix(act, fref, fq, Providers.defaultId, false) { reload() } },
-                                "Set content for this video only" to { metaFolderFix(act, fref, fq, Providers.defaultId, true) { reload() } },
-                                "Change poster (search online)" to { metaFolderImage(act, fref, true, fq) { reload() } },
-                                "Change wallpaper (search online)" to { metaFolderImage(act, fref, false, fq) { reload() } }
-                            )
+                                "Set content for this video only" to { metaFolderFix(act, fref, fq, Providers.defaultId, true) { reload() } }
+                            ) + pinMenu(act, base + s, fq, true) { reload() }
                         }
                     ) { act.push(videoListScreen(act, s, eps, false)) }
                 )

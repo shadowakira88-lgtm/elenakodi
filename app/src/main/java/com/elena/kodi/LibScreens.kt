@@ -201,6 +201,7 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                 plot = m?.optString("description") ?: r.v.name,
                 videoPath = r.v.path,
                 save = SItem(r.name, "file", r.v.path, "", r.v.path),
+                pinKey = r.v.path,
                 menu = {
                     val l = ArrayList<Pair<String, () -> Unit>>()
                     l.add("Play" to { act.playPaths(paths, i) })
@@ -210,6 +211,7 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                     l.add("Set content for this video only" to {
                         libFixMatch(act, "movie", r.v.name.substringBeforeLast('.').let { n -> Meta.clean(n).first }, LibScan.providerFor(act, path), r.v.path) { reload() }
                     })
+                    l.addAll(pinMenu(act, r.v.path, r.q, false) { reload() })
                     l.add("File information" to {
                         act.overlay.showMessage(r.name, "File: ${r.v.path}\nSize: ${fmtSize(r.v.size)}")
                     })
@@ -254,9 +256,11 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                     poster = img(m?.optString("poster")),
                     fanart = img(m?.optString("background")),
                     plot = m?.optString("description") ?: "",
+                    pinKey = "lib:series:$id",
                     menu = {
                         val l = ArrayList<Pair<String, () -> Unit>>()
                         l.add("Open" to { openShow(id, name, list, m) })
+                        l.addAll(pinMenu(act, "lib:series:$id", query, true) { reload() })
                         if (m != null) l.add("Watch trailer" to { LibScan.openTrailer(act, m) })
                         l.add("Fix match (wrong show?)" to { libFixMatch(act, "series", query, LibScan.providerFor(act, path)) { reload() } })
                         folderMenu(l)
@@ -270,9 +274,11 @@ open class LibFolderScreen(act: MainActivity, protected val tv: Boolean, title: 
                 Entry(
                     title = q, sub = "${list.size} episodes · not found online (Options → Fix match)",
                     thumb = list.first().path,
+                    pinKey = "lib:show:$q",
                     menu = {
                         val l = ArrayList<Pair<String, () -> Unit>>()
                         l.add("Open" to { act.push(videoListScreen(act, q, list.sortedBy { it.name.lowercase() }, false)) })
+                        l.addAll(pinMenu(act, "lib:show:$q", q, true) { reload() })
                         l.add("Fix match" to { libFixMatch(act, "series", q, LibScan.providerFor(act, path)) { reload() } })
                         folderMenu(l)
                         l
