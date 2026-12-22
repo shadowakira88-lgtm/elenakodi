@@ -447,7 +447,14 @@ class Overlay(private val ctx: Context, private val host: FrameLayout) {
             return true
         }
         val next = android.view.FocusFinder.getInstance().findNextFocus(r, f, dir)
-        if (next != null) return false
+        if (next != null) {
+            if (dir == View.FOCUS_UP || dir == View.FOCUS_DOWN) {
+                // move inside the dialog ourselves: the normal search also sees the screen behind and may jump there
+                if (e.action == KeyEvent.ACTION_DOWN) next.requestFocusFromTouch()
+                return true
+            }
+            return false
+        }
         if (e.action == KeyEvent.ACTION_DOWN && (dir == View.FOCUS_LEFT || dir == View.FOCUS_RIGHT)) {
             // rows with ‹ › values change on left/right
             f.dispatchKeyEvent(KeyEvent(e.downTime, e.eventTime, e.action, keyCode, e.repeatCount, e.metaState))
