@@ -143,6 +143,28 @@ fun storageScreen(act: MainActivity): AsyncList {
         out.add(Entry("Temporary files", Downloads.gb(Storage.size(act.cacheDir)), "Clear") {
             act.runBusy("Clearing…", { Storage.empty(act.cacheDir) }) { self.refresh() }
         })
+
+        // what really takes the space: every folder or file of 50 MB or more inside the app's own data
+        val big = ArrayList<Triple<String, String, Long>>() // label, full path, size
+        fun walk(root: File, tag: String, d: File, depth: Int) {
+            val kids = d.listFiles() ?: return
+            for (k in kids) {
+                val sz = if (k.isDirectory) Storage.size(k) else k.length()
+                if (sz < 50_000_000L) continue
+                big.add(Triple(tag + k.absolutePath.removePrefix(root.absolutePath), k.absolutePath, sz))
+                if (k.isDirectory && depth < 3) walk(root, tag, k, depth + 1)
+            }
+        }
+        walk(act.filesDir, "app data", act.filesDir, 1)
+        act.getExternalFilesDir(null)?.let { walk(it, "app files", it, 1) }
+        if (big.isNotEmpty()) {
+            out.add(Entry("— Biggest items in the app's data —", "Folders and files of 50 MB or more") {})
+            for (b in big.sortedByDescending { it.third }.take(12)) {
+                out.add(Entry(b.first, b.second, Downloads.gb(b.third)) {
+                    act.overlay.showMessage(Downloads.gb(b.third), b.second)
+                })
+            }
+        }
         out
     }
     return self
