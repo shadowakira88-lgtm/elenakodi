@@ -133,7 +133,14 @@ fun storageScreen(act: MainActivity): AsyncList {
             }
         })
 
-        val libDirs = listOf(File(act.filesDir, "cmeta"), File(act.filesDir, "meta"), File(act.filesDir, "peercache"))
+        val pics = File(act.filesDir, "meta")
+        out.add(Entry("Posters and fan art from the information provider", "Downloaded again (smaller) when needed · " + Downloads.gb(Storage.size(pics)), "Clear") {
+            act.overlay.showChoice("Clear the posters and fan art?", listOf("Clear", "Cancel"), 1) { i ->
+                if (i == 0) act.runBusy("Clearing…", { Storage.empty(pics) }) { self.refresh() }
+            }
+        })
+
+        val libDirs = listOf(File(act.filesDir, "cmeta"), File(act.filesDir, "peercache"))
         out.add(Entry("Titles and details cache", "Looked up online again when needed (needs internet) · " + Downloads.gb(libDirs.sumOf { Storage.size(it) }), "Clear") {
             act.overlay.showChoice("Clear the titles and details cache?", listOf("Clear", "Cancel"), 1) { i ->
                 if (i == 0) act.runBusy("Clearing…", { libDirs.forEach { Storage.empty(it) } }) { self.refresh() }
