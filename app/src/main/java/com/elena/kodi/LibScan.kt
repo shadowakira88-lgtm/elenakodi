@@ -77,6 +77,17 @@ object LibScan {
         return null
     }
 
+    /** The folder that holds the "Set content" valid for [path]: the folder itself or the nearest one above it, or null. */
+    @Synchronized fun dirSettingKey(ctx: android.content.Context, path: String): String? {
+        load(ctx)
+        var p: String? = path.trimEnd('/')
+        while (!p.isNullOrEmpty()) {
+            if (dirs.containsKey(p)) return p
+            p = File(p).parent
+        }
+        return null
+    }
+
     fun providerFor(ctx: android.content.Context, dir: String): String = dirSetting(ctx, dir)?.second ?: Providers.defaultId
 
     /** kind = "movie" / "tv", or "" to go back to a plain file list. Matches below the folder are forgotten. */
@@ -278,7 +289,11 @@ object LibScan {
      * Like [scan] but for a list of names, e.g. a folder on a paired device. items = (key, file name).
      * Works without the files being reachable (the matches are kept, so the folder shows offline too).
      */
-    fun scanNames(ctx: android.content.Context, dirKey: String, tv: Boolean, force: Boolean, items: List<Pair<String, String>>): Int {
+    fun scanNames(
+        ctx: android.content.Context, dirKey: String, tv: Boolean, force: Boolean, items: List<Pair<String, String>>,
+        /** TV shows the Kodi way: (show, season, episode) of a file name, from the folder names too; null = use the file name only. */
+        epOf: ((String) -> Triple<String, Int, Int>?)? = null
+    ): Int {
         load(ctx)
         val todo = items.filter { !isPinned(it.first) && (force || match(it.first) == null) }
         if (todo.isEmpty()) return 0
@@ -286,7 +301,7 @@ object LibScan {
         val prov = providerFor(ctx, dirKey)
         for ((key, fname) in todo) {
             val base = fname.substringBeforeLast('.')
-            val ep = if (tv) parseEpisode(File(fname)) else null
+            val ep = if (tv) (epOf?.invoke(fname) ?: parseEpisode(File(fname))) else null
             val type = if (ep != null) "series" else "movie"
             val (title, year) = if (ep != null) Pair(ep.first, "") else Meta.clean(base)
             val fk = "$type|${norm(title)}"

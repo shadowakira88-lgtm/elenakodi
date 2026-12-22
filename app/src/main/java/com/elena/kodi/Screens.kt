@@ -881,16 +881,37 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
                 val label = PeerDirs.label(d)
                 val pid = PeerDirs.peerId(d)
                 val online = Peers.online[pid]
+                val dkey = "peer:$pid|" + d.removePrefix("peer:").split('|').getOrElse(1) { "" }
                 out.add(
                     Entry(
                         label,
-                        when (online) { true -> "Online"; false -> "Offline"; null -> "Checking…" }
+                        when (online) { true -> "Online"; false -> "Offline"; null -> "Checking…" },
+                        menu = {
+                            listOf(
+                                "Open" to { PeerDirs.open(act, d, label, kind == "tv") },
+                                "Set content (information provider)" to {
+                                    act.push(SetContentScreen(act, dkey, label, kind == "tv") { PeerDirs.open(act, d, label, kind == "tv") })
+                                }
+                            )
+                        }
                     ) { PeerDirs.open(act, d, label, kind == "tv") }
                 )
                 peerIds.add(out.size - 1 to pid)
             } else {
                 val nm = File(d).name.ifEmpty { d }
-                out.add(Entry(nm) { act.push(mediaFolderScreen(act, kind, nm, d)) })
+                out.add(
+                    Entry(
+                        nm,
+                        menu = {
+                            listOf(
+                                "Open" to { act.push(mediaFolderScreen(act, kind, nm, d)) },
+                                "Set content (information provider)" to {
+                                    act.push(SetContentScreen(act, d, nm, kind == "tv") { act.push(mediaFolderScreen(act, kind, nm, d)) })
+                                }
+                            )
+                        }
+                    ) { act.push(mediaFolderScreen(act, kind, nm, d)) }
+                )
             }
         }
         Saved.folder(kind, emptyList())?.let { root ->

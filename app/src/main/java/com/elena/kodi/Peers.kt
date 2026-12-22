@@ -506,12 +506,13 @@ private fun loadPeerCache(act: MainActivity, key: String): List<PeerEntry>? = tr
     null
 }
 
-fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, tv: Boolean = false): ListScreen {
+fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, tv: Boolean = false, season: Int? = null): ListScreen {
     var self: AsyncList? = null
     val dirKey = "peer:${p.id}|${path ?: ""}"
     fun setContent() {
         act.push(SetContentScreen(act, dirKey, title, tv) { self?.refresh() })
     }
+    fun imgu(u: String?): String? = u?.takeIf { it.startsWith("http") }?.let { "img:$it" }
     val s = AsyncList(act, title) {
         val out = ArrayList<Entry>()
         var offline = false
@@ -537,16 +538,42 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                 val setting = LibScan.dirSetting(act, dirKey)
                 val useTv = setting?.first == "tv"
                 val vids = items.filter { !it.dir && isVid(it.name) }
+                val vidKeys = vids.map { "peer:${p.id}|${it.path}" to it.name }
+                // TV shows the Kodi way: the folder is the show; season and episode come from the file names
+                // (S01E02, 1x02, "Ep 5", a number) and from "Season N" folders below the show folder.
+                val ownName = path.trimEnd('/').substringAfterLast('/').ifEmpty { title }
+                val rootKey = LibScan.dirSettingKey(act, dirKey) ?: dirKey
+                val rel = dirKey.removePrefix(rootKey.trimEnd('/')).trim('/')
+                val synthDir = if (rel.isEmpty()) "/x/$ownName" else "/x/R"
+                val epOf: (String) -> Triple<String, Int, Int>? = { fname ->
+                    LibScan.tvInfo(synthDir, File(synthDir + (if (rel.isEmpty()) "" else "/$rel") + "/" + fname))
+                }
                 if (setting != null && !offline && vids.isNotEmpty()) {
                     try {
-                        LibScan.scanNames(act, dirKey, useTv, false, vids.map { "peer:${p.id}|${it.path}" to it.name })
+                        LibScan.scanNames(act, dirKey, useTv, false, vidKeys, epOf)
                     } catch (e: Exception) {
                     }
                 }
+                val relookup: () -> Unit = {
+                    act.overlay.showMessage("Library", "Looking up titles online…", null)
+                    Thread {
+                        try {
+                            LibScan.scanNames(act, dirKey, useTv, true, vidKeys, epOf)
+                        } catch (e: Exception) {
+                        }
+                        act.ui.post {
+                            act.overlay.dismiss()
+                            self?.refresh()
+                        }
+                    }.start()
+                }
                 if (offline) out.add(Entry("${p.name} is offline", "Showing the list saved last time. Playing needs the device online.") {})
+
+                class VRow(val e: PeerEntry, val mt: LibScan.Match?, val m: JSONObject?)
+                val rows = ArrayList<VRow>()
                 for (e in items) {
                     if (e.dir) {
-                        if (e.name.startsWith(".")) continue
+                        if (season != null || e.name.startsWith(".")) continue
                         out.add(
                             Entry(
                                 e.name, "Folder", ref = if (setting == null) MetaRef(e.name, tv, null, true, null) else null,
@@ -564,74 +591,140 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                     } else if (isVid(e.name)) {
                         val mt = if (setting != null) LibScan.match("peer:${p.id}|${e.path}") else null
                         val m = if (mt != null && mt.id.isNotEmpty()) LibScan.cachedMeta(act, mt.type, mt.id) else null
-                        fun imgu(u: String?): String? = u?.takeIf { it.startsWith("http") }?.let { "img:$it" }
-                        val nm = m?.let { it.optString("name") + (it.optString("releaseInfo").take(4).takeIf { y -> y.isNotEmpty() }?.let { y -> " ($y)" } ?: "") }
-                            ?: e.name.substringBeforeLast('.')
-                        val epTag = if (mt != null && mt.type == "series" && mt.s > 0) " S%02dE%02d".format(mt.s, mt.e) else ""
-                        val play: () -> Unit = {
-                            if (offline) act.overlay.showMessage("Device offline", "${p.name} cannot be reached now, so this video cannot play yet.\nTurn it on / connect it to Wi-Fi and open this folder again.")
-                            else playPeerFile(act, p, e.path, items)
-                            Unit
-                        }
+                        rows.add(VRow(e, mt, m))
+                    }
+                }
+
+                fun isSeries(r: VRow): Boolean = r.mt != null && r.mt.type == "series" && r.mt.id.isNotEmpty()
+                val seriesRows = if (useTv) rows.filter { isSeries(it) } else emptyList()
+                val seasons = seriesRows.map { it.mt!!.s }.distinct().sorted()
+                val grouped = season == null && seasons.size > 1
+                val shown = when {
+                    season != null -> rows.filter { isSeries(it) && it.mt!!.s == season }
+                    grouped -> rows.filter { !isSeries(it) }
+                    else -> rows
+                }.sortedWith(compareBy<VRow>({ if (isSeries(it)) 0 else 1 }, { it.mt?.s ?: 0 }, { it.mt?.e ?: 0 }, { it.e.name.lowercase() }))
+
+                val showQuery = Meta.clean(ownName).first
+                fun searchShow(q: String) {
+                    libFixMatch(act, "series", q, LibScan.providerFor(act, dirKey)) { self?.refresh() }
+                }
+
+                // several seasons: Season 1, Season 2… first, the episodes are one level down
+                if (grouped) {
+                    for (sn in seasons) {
+                        val srows = seriesRows.filter { it.mt!!.s == sn }
+                        val m0 = srows.firstOrNull { it.m != null }?.m
+                        val sTitle = if (sn == 0) "Specials" else "Season $sn"
+                        val q0 = srows.first().mt!!.query.ifEmpty { showQuery }
                         out.add(
                             Entry(
-                                title = nm + epTag,
-                                sub = if (m != null) LibScan.infoLine(m) else e.name,
-                                right = Downloads.gb(e.size),
-                                thumb = imgu(m?.optString("background")) ?: imgu(m?.optString("poster")),
-                                poster = imgu(m?.optString("poster")),
-                                fanart = imgu(m?.optString("background")),
-                                plot = m?.optString("description") ?: "",
-                                ref = if (setting == null) MetaRef(e.name.substringBeforeLast('.'), tv, null, false, e.name) else null,
-                                save = SItem(e.name.substringBeforeLast('.'), "peerfile", "${p.id}|${e.path}"),
+                                title = sTitle,
+                                sub = "${srows.size} episodes" + (m0?.optString("name")?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""),
+                                thumb = imgu(m0?.optString("background")) ?: imgu(m0?.optString("poster")),
+                                poster = imgu(m0?.optString("poster")),
+                                fanart = imgu(m0?.optString("background")),
+                                plot = m0?.optString("description") ?: "",
                                 menu = {
-                                    val l = ArrayList<Pair<String, () -> Unit>>()
-                                    l.add("Play" to play)
-                                    if (!offline) {
-                                        l.add("Play with VLC (built-in)" to { EngineOnce.set(); playPeerFile(act, p, e.path, items) })
-                                        l.add("Open with another installed app" to {
-                                            var u = ""
-                                            act.runBusy("Preparing…", { u = Peers.streamUrl(act, p, e.path) }) { openExternal(act, u, e.name) }
-                                        })
-                                    }
-                                    l.add("Set content (information provider)" to { setContent() })
-                                    l.add("Set content for this video only" to {
-                                        libFixMatch(act, if (useTv) "series" else "movie", Meta.clean(e.name.substringBeforeLast('.')).first,
-                                            LibScan.providerFor(act, dirKey), "peer:${p.id}|${e.path}") { self?.refresh() }
-                                    })
-                                    if (!offline) l.add("Test connection speed" to {
-                                        var mbps = 0.0
-                                        var err: String? = null
-                                        act.runBusy("Testing speed (15 s)…", {
-                                            try {
-                                                mbps = Peers.speedTest(p, e.path)
-                                            } catch (x: Exception) {
-                                                err = x.message
-                                            }
-                                        }) {
-                                            val lan = Peers.usingLan(p)
-                                            val route = when (lan) {
-                                                true -> "Route: same Wi-Fi (LAN)"
-                                                false -> "Route: through the internet / router public IP (slow!)"
-                                                else -> ""
-                                            }
-                                            act.overlay.showMessage(
-                                                "Connection speed",
-                                                err ?: (String.format("%.1f Mbit/s", mbps) + "\n$route\n\n" +
-                                                    "Smooth playback needs about:\n• 720p: 5 Mbit/s\n• 1080p: 10–20 Mbit/s\n• 4K / remux: 40–80 Mbit/s\n\n" +
-                                                    "If it is too low: put the device with the videos on 5 GHz Wi-Fi or a LAN cable, " +
-                                                    "keep it close to the router, and play a smaller file.")
-                                            )
-                                        }
-                                    })
-                                    l
+                                    listOf(
+                                        "Open" to { act.push(peerFolderScreen(act, p, path, "$title – $sTitle", tv, sn)) },
+                                        "Search this show online (wrong show?)" to { searchShow(q0) },
+                                        "Update library (look up everything again)" to { relookup() }
+                                    )
                                 }
-                            ) { play() }
+                            ) { act.push(peerFolderScreen(act, p, path, "$title – $sTitle", tv, sn)) }
                         )
                     }
                 }
+
+                for (r in shown) {
+                    val e = r.e
+                    val mt = r.mt
+                    val m = r.m
+                    // a TV episode that was found online: "2. Episode title", the show and SxxEyy in the second line
+                    val isEp = mt != null && mt.type == "series" && mt.id.isNotEmpty() && m != null && mt.e > 0
+                    val epObj = if (isEp) LibScan.episode(m!!, mt!!.s, mt.e) else null
+                    val epTitle = epObj?.optString("name")?.ifEmpty { null } ?: epObj?.optString("title")?.ifEmpty { null }
+                    val nm: String
+                    val subText: String
+                    if (isEp) {
+                        nm = "${mt!!.e}. " + (epTitle ?: "Episode ${mt.e}")
+                        subText = m!!.optString("name") + " · S%02dE%02d".format(mt.s, mt.e) +
+                            (epObj?.optString("released")?.take(10)?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+                    } else {
+                        val epTag = if (mt != null && mt.type == "series" && mt.s > 0) " S%02dE%02d".format(mt.s, mt.e) else ""
+                        nm = (m?.let { it.optString("name") + (it.optString("releaseInfo").take(4).takeIf { y -> y.isNotEmpty() }?.let { y -> " ($y)" } ?: "") }
+                            ?: e.name.substringBeforeLast('.')) + epTag
+                        subText = if (m != null) LibScan.infoLine(m) else e.name
+                    }
+                    val play: () -> Unit = {
+                        if (offline) act.overlay.showMessage("Device offline", "${p.name} cannot be reached now, so this video cannot play yet.\nTurn it on / connect it to Wi-Fi and open this folder again.")
+                        else playPeerFile(act, p, e.path, items)
+                        Unit
+                    }
+                    out.add(
+                        Entry(
+                            title = nm,
+                            sub = subText,
+                            right = Downloads.gb(e.size),
+                            thumb = imgu(epObj?.optString("thumbnail")) ?: imgu(m?.optString("background")) ?: imgu(m?.optString("poster")),
+                            poster = imgu(epObj?.optString("thumbnail")) ?: imgu(m?.optString("poster")),
+                            fanart = imgu(m?.optString("background")),
+                            plot = epObj?.optString("overview")?.ifEmpty { null } ?: epObj?.optString("description")?.ifEmpty { null }
+                                ?: m?.optString("description") ?: "",
+                            ref = if (setting == null) MetaRef(e.name.substringBeforeLast('.'), tv, null, false, e.name) else null,
+                            save = SItem(e.name.substringBeforeLast('.'), "peerfile", "${p.id}|${e.path}"),
+                            menu = {
+                                val l = ArrayList<Pair<String, () -> Unit>>()
+                                l.add("Play" to play)
+                                if (!offline) {
+                                    l.add("Play with VLC (built-in)" to { EngineOnce.set(); playPeerFile(act, p, e.path, items) })
+                                    l.add("Open with another installed app" to {
+                                        var u = ""
+                                        act.runBusy("Preparing…", { u = Peers.streamUrl(act, p, e.path) }) { openExternal(act, u, e.name) }
+                                    })
+                                }
+                                l.add("Set content (information provider)" to { setContent() })
+                                if (useTv && !offline) {
+                                    l.add("Search this show online (wrong show?)" to { searchShow(mt?.query?.ifEmpty { null } ?: showQuery) })
+                                    l.add("Update library (look up everything again)" to { relookup() })
+                                }
+                                l.add("Set content for this video only" to {
+                                    libFixMatch(act, if (useTv) "series" else "movie", Meta.clean(e.name.substringBeforeLast('.')).first,
+                                        LibScan.providerFor(act, dirKey), "peer:${p.id}|${e.path}") { self?.refresh() }
+                                })
+                                if (!offline) l.add("Test connection speed" to {
+                                    var mbps = 0.0
+                                    var err: String? = null
+                                    act.runBusy("Testing speed (15 s)…", {
+                                        try {
+                                            mbps = Peers.speedTest(p, e.path)
+                                        } catch (x: Exception) {
+                                            err = x.message
+                                        }
+                                    }) {
+                                        val lan = Peers.usingLan(p)
+                                        val route = when (lan) {
+                                            true -> "Route: same Wi-Fi (LAN)"
+                                            false -> "Route: through the internet / router public IP (slow!)"
+                                            else -> ""
+                                        }
+                                        act.overlay.showMessage(
+                                            "Connection speed",
+                                            err ?: (String.format("%.1f Mbit/s", mbps) + "\n$route\n\n" +
+                                                "Smooth playback needs about:\n• 720p: 5 Mbit/s\n• 1080p: 10–20 Mbit/s\n• 4K / remux: 40–80 Mbit/s\n\n" +
+                                                "If it is too low: put the device with the videos on 5 GHz Wi-Fi or a LAN cable, " +
+                                                "keep it close to the router, and play a smaller file.")
+                                        )
+                                    }
+                                })
+                                l
+                            }
+                        ) { play() }
+                    )
+                }
                 if (out.none { !it.title.endsWith("is offline") }) out.add(Entry("No videos or folders here", path) {})
-                out.add(Entry("Set content for this folder", "Movies or TV shows, with an information provider like Kodi") { setContent() })
+                if (season == null) out.add(Entry("Set content for this folder", "Movies or TV shows, with an information provider like Kodi") { setContent() })
             }
         } catch (e: Exception) {
             out.add(Entry("Cannot open ${p.name}", e.message ?: e.toString()) {
@@ -642,7 +735,7 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
         out
     }
     self = s
-    if (path != null) s.saveHere = SItem(title, "peerdir", "${p.id}|$path")
+    if (path != null && season == null) s.saveHere = SItem(title, "peerdir", "${p.id}|$path")
     s.enableDetail()
     return s
 }

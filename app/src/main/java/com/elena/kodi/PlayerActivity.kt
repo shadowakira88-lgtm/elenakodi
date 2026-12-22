@@ -667,24 +667,46 @@ class PlayerActivity : Activity(), Player.Listener {
             if (old != null) ui.postDelayed({ old.release() }, 1000)
         }
 
-        var startPos = 0L
         val first = paths[startIndex]
         val h = History.get(first)
         val extraSubs = intent.getStringArrayListExtra("subs") ?: arrayListOf()
         val forced = intent.getLongExtra("pos", -1L)
-        if (forced > 0) {
-            startPos = forced
-        } else if (Prefs.resume && h != null && h.pos > 10_000 && (h.dur <= 0 || h.pos < h.dur - 20_000)) {
-            startPos = h.pos
-            toast("Resume from ${fmtTime(h.pos)}")
+        val resumeAt = if (Prefs.resume && h != null && h.pos > 10_000 && (h.dur <= 0 || h.pos < h.dur - 20_000)) h.pos else 0L
+
+        fun begin(startPos: Long) {
+            onNewItem(first)
+            p.setMediaItems(paths.map { MediaItem.fromUri(toUri(it)) }, startIndex, startPos)
+            p.setPlaybackSpeed(Cfg.speeds[Prefs.speed.coerceIn(0, Cfg.speeds.size - 1)])
+            p.prepare()
+            p.playWhenReady = true
+            ui.post(tick)
+            for (u in extraSubs) loadRemoteSub(u)
         }
-        onNewItem(first)
-        p.setMediaItems(paths.map { MediaItem.fromUri(toUri(it)) }, startIndex, startPos)
-        p.setPlaybackSpeed(Cfg.speeds[Prefs.speed.coerceIn(0, Cfg.speeds.size - 1)])
-        p.prepare()
-        p.playWhenReady = true
-        ui.post(tick)
-        for (u in extraSubs) loadRemoteSub(u)
+
+        when {
+            forced > 0 -> begin(forced)
+            // switching engine (the "pos" extra is always sent then): carry on silently, do not ask again
+            resumeAt > 0 && intent.hasExtra("pos") -> {
+                toast("Resume from ${fmtTime(resumeAt)}")
+                begin(resumeAt)
+            }
+            // opening a video that has a resume point: ask first
+            resumeAt > 0 -> {
+                val name = intent.getStringExtra("title")?.takeIf { it.isNotBlank() } ?: titleOf(cleanUrl(first))
+                overlay.showChoice(
+                    name, listOf("Resume from ${fmtTime(resumeAt)}", "Start from beginning"), 0,
+                    { finish() } // Back = do not play
+                ) { i ->
+                    if (i == 0) {
+                        begin(resumeAt)
+                    } else {
+                        History.remove(first) // starting over drops the old resume point
+                        begin(0L)
+                    }
+                }
+            }
+            else -> begin(0L)
+        }
     }
 
     private fun loadRemoteSub(u: String, saveLang: String? = null) {
