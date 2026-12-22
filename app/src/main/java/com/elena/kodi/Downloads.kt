@@ -1069,15 +1069,15 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                                     self?.reload()
                                 }
                             })
-                            l.add("Send to folder…" to {
-                                if (!act.hasAccess()) act.requestAccess()
-                                else act.push(FolderPickerScreen(act, "Send \"${j.name}\" to") { dir ->
+                            l.add("Send to folder / SD card…" to {
+                                Storage.choose(act, "Send \"${j.name}\" to", "Download") { dir ->
+                                    if (dir.isEmpty()) return@choose
                                     var e: String? = null
-                                    act.runBusy("Moving…", { e = Downloads.move(j, dir) }) {
+                                    act.runBusy("Moving…", { File(dir).mkdirs(); e = Downloads.move(j, dir) }) {
                                         act.overlay.showMessage("Send to folder", e ?: "Moved to:\n$dir")
                                         self?.reload()
                                     }
-                                })
+                                }
                             })
                         }
                         if (j.path.isNotEmpty()) l.add("Add to…" to { act.saveTo(SItem(j.name, "file", j.path, "", j.path)) })
