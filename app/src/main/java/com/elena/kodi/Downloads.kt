@@ -940,6 +940,7 @@ fun downloadsScreen(act: MainActivity): ListScreen {
                 }
             }
         })
+        out.add(Entry("Storage & free space", "Move downloads and the torrent cache to a USB drive / SD card") { act.push(storageScreen(act)) })
         AutoSubs.load(act)
         if (AutoSubs.jobs.isNotEmpty()) {
             val act0 = AutoSubs.active()

@@ -1350,6 +1350,7 @@ fun systemPanel(act: MainActivity): PanelScreen {
                 { Prefs.dlKeepAlive }, { Prefs.dlKeepAlive = it }
             )
         ),
+        navRow("Storage", "system", "What uses space. Move downloads and the torrent cache to a USB drive / SD card.", { act.push(storageScreen(act)) }),
         PRow("Version", item = infoItem("Version", "Shadow Kodi ${BuildConfig.VERSION_NAME}"))
     )
     return PanelScreen(act, "System", rows, "system", "Gamepad controls and about.")

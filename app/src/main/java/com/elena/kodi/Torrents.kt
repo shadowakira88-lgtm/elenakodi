@@ -65,7 +65,18 @@ object Torrents {
         return s
     }
 
-    fun dir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.cacheDir, "torrents").also { it.mkdirs() }
+    private fun defaultDir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.cacheDir, "torrents")
+
+    /** The user's cache folder (USB / SD card…) when it works, else the app's own folder. */
+    fun dir(ctx: Context): File {
+        val custom = Prefs.torrentDir
+        if (custom.isNotEmpty()) {
+            // always a sub-folder of its own, so clearing the cache can never touch other files
+            val f = File(custom, "ShadowKodi-torrents")
+            if ((f.isDirectory || f.mkdirs()) && f.canWrite()) return f
+        }
+        return defaultDir(ctx).also { it.mkdirs() }
+    }
 
     fun stop() {
         val c = cur ?: return
@@ -81,6 +92,7 @@ object Torrents {
         stop()
         try {
             dir(ctx).deleteRecursively()
+            defaultDir(ctx).deleteRecursively() // what was left there before the folder was changed
         } catch (e: Exception) {
         }
     }

@@ -50,6 +50,8 @@ object Prefs {
     var onlyPlayable by BoolPref("onlyPlayable", true)
     var vpnLast by StrPref("vpnLast", "")
     var downloadDir by StrPref("downloadDir", "")
+    /** Folder for the torrent stream cache ("" = the app's own folder). Only its "ShadowKodi-torrents" sub-folder is used. */
+    var torrentDir by StrPref("torrentDir", "")
     var dnsOn by BoolPref("dnsOn", false)
     var vlcDec by IntPref("vlcDec", 0) // 0 auto, 1 hardware, 2 software
     var engine by IntPref("engine", 0) // 0 auto (ExoPlayer, mpv/VLC when it fails), 1 ExoPlayer only, 2 VLC always, 3 mpv always
