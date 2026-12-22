@@ -50,9 +50,41 @@ object Meta {
 
     private fun dir(ctx: Context): File = Storage.dataDir(ctx, "meta")
 
+    // ---- "Search this show online" / "Set content for this video only" on a folder: the user's own pick for that name
+    private val over = HashMap<String, String>() // "tv|name" -> "title|year", or "-" = no online details
+    private var overLoaded = false
+    private fun overFile(ctx: Context) = File(ctx.filesDir, "metaover.json")
+    private fun rawName(ref: MetaRef) = if (ref.file != null) File(ref.file).nameWithoutExtension else ref.title
+    private fun overKey(ref: MetaRef) = "${ref.tv}|" + rawName(ref).lowercase().trim()
+
+    @Synchronized private fun loadOver(ctx: Context) {
+        if (overLoaded) return
+        overLoaded = true
+        try {
+            val j = JSONObject(overFile(ctx).readText())
+            for (k in j.keys()) over[k] = j.optString(k)
+        } catch (e: Exception) {
+        }
+    }
+
+    /** [name] = "" means: no online details for this one, show the plain name. */
+    @Synchronized fun setOverride(ctx: Context, ref: MetaRef, name: String, year: String) {
+        loadOver(ctx)
+        over[overKey(ref)] = if (name.isEmpty()) "-" else "$name|$year"
+        try {
+            val j = JSONObject()
+            for ((k, v) in over) j.put(k, v)
+            overFile(ctx).writeText(j.toString())
+        } catch (e: Exception) {
+        }
+    }
+
+    @Synchronized private fun override(ref: MetaRef): String? = over[overKey(ref)]
+
     private fun parse(ref: MetaRef): Pair<String, String> {
-        val raw = if (ref.file != null) File(ref.file).nameWithoutExtension else ref.title
-        return clean(raw)
+        val o = override(ref)
+        if (o != null && o != "-") return Pair(o.substringBeforeLast('|'), o.substringAfterLast('|', ""))
+        return clean(rawName(ref))
     }
 
     private fun key(ref: MetaRef): String {
@@ -62,6 +94,7 @@ object Meta {
     }
 
     fun forget(ctx: Context, ref: MetaRef) {
+        loadOver(ctx)
         val k = key(ref)
         dir(ctx).listFiles()?.filter { it.name.startsWith(k) }?.forEach { it.delete() }
     }
@@ -143,9 +176,11 @@ object Meta {
     // ------------------------------------------------------------ main
 
     private fun lookup(ctx: Context, ref: MetaRef): MetaInfo? {
+        loadOver(ctx)
         val loc = local(ref)
         if (loc != null && loc.poster != null && loc.fanart != null && loc.plot.isNotEmpty()) return loc
         if (!Prefs.metaOn) return loc
+        if (override(ref) == "-") return loc
         val k = key(ref)
         val jf = File(dir(ctx), "$k.json")
         var cached: MetaInfo? = null

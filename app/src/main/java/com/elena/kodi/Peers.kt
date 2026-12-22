@@ -579,12 +579,22 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                                 e.name, "Folder", ref = if (setting == null) MetaRef(e.name, tv, null, true, null) else null,
                                 save = SItem(e.name, "peerdir", "${p.id}|${e.path}"),
                                 menu = {
-                                    listOf(
-                                        "Open" to { act.push(peerFolderScreen(act, p, e.path, e.name, tv)) },
-                                        "Set content (information provider)" to {
-                                            act.push(SetContentScreen(act, "peer:${p.id}|${e.path}", e.name, tv) { self?.refresh() })
-                                        }
-                                    )
+                                    val l = ArrayList<Pair<String, () -> Unit>>()
+                                    l.add("Open" to { act.push(peerFolderScreen(act, p, e.path, e.name, tv)) })
+                                    l.add("Set content (information provider)" to {
+                                        act.push(SetContentScreen(act, "peer:${p.id}|${e.path}", e.name, tv) { self?.refresh() })
+                                    })
+                                    if (setting == null) {
+                                        val fref = MetaRef(e.name, tv, null, true, null)
+                                        val fq = Meta.clean(e.name).first
+                                        l.add("Search this show online (wrong show?)" to {
+                                            metaFolderFix(act, fref, fq, Providers.defaultId, false) { self?.refresh() }
+                                        })
+                                        l.add("Set content for this video only" to {
+                                            metaFolderFix(act, fref, fq, Providers.defaultId, true) { self?.refresh() }
+                                        })
+                                    }
+                                    l
                                 }
                             ) { act.push(peerFolderScreen(act, p, e.path, e.name, tv)) }
                         )

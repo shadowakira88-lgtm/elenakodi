@@ -18,6 +18,47 @@ private fun resume(path: String): Pair<String, Float> {
     return Pair(if (h.pos > 5000) fmtTime(h.pos) else "", if (h.dur > 0) h.pos.toFloat() / h.dur else 0f)
 }
 
+/**
+ * Folder menu: "Search this show online (wrong show?)" and "Set content for this video only".
+ * Search, pick the right title, and this folder shows it (nothing else changes). [anyProvider] adds "another provider".
+ */
+fun metaFolderFix(act: MainActivity, ref: MetaRef, query: String, prov: String = Providers.defaultId, anyProvider: Boolean = false, done: () -> Unit) {
+    val type = if (ref.tv) "series" else "movie"
+    act.promptText(if (ref.tv) "TV show name" else "Movie name", query) { q ->
+        act.overlay.showMessage("Searching", "Looking up \"$q\"…", null)
+        Thread {
+            val hits = LibScan.search(type, q, prov)
+            act.ui.post {
+                act.overlay.dismiss()
+                val others = if (anyProvider) Providers.all().filter { it.id != prov && it.types.contains(type) && (!it.needsKey || it.key.isNotEmpty()) } else emptyList()
+                val labels = hits.map { h -> h.name + (if (h.year.isNotEmpty()) " (${h.year})" else "") } +
+                    "Search again with another name…" +
+                    (if (anyProvider) listOf("Search with another provider… (now: ${Providers.byId(prov)?.name ?: prov})") else emptyList()) +
+                    "None of these — show the folder name"
+                act.overlay.showChoice(if (hits.isEmpty()) "Nothing found for \"$q\"" else "Which one is it?", labels, 0) { i ->
+                    if (i == hits.size) {
+                        metaFolderFix(act, ref, q, prov, anyProvider, done)
+                        return@showChoice
+                    }
+                    if (anyProvider && i == hits.size + 1) {
+                        if (others.isEmpty()) {
+                            act.overlay.showMessage("Providers", "No other provider is ready for this. Download more in Set content → Information providers (some need an API key).", "OK", true)
+                            return@showChoice
+                        }
+                        act.overlay.showChoice("Search with which provider?", others.map { it.name }, 0) { k ->
+                            metaFolderFix(act, ref, q, others[k].id, anyProvider, done)
+                        }
+                        return@showChoice
+                    }
+                    val h = hits.getOrNull(i)
+                    Meta.setOverride(act, ref, h?.name ?: "", h?.year ?: "")
+                    done()
+                }
+            }
+        }.start()
+    }
+}
+
 /** Search again and let abang pick the right title (applies to the whole show / every copy of the movie). */
 fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = Providers.defaultId, fileKey: String? = null, done: () -> Unit) {
     act.promptText(if (type == "series") "TV show name" else "Movie name", query) { q ->

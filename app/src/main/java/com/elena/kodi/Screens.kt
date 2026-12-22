@@ -966,7 +966,17 @@ fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: Strin
                     Entry(
                         title = s, sub = "${eps.size} episodes", videoPath = eps.first().path,
                         ref = MetaRef(s, true, base + s, true, null),
-                        save = SItem(s, "dir", base + s)
+                        save = SItem(s, "dir", base + s),
+                        menu = {
+                            val fref = MetaRef(s, true, base + s, true, null)
+                            val fq = Meta.clean(s).first
+                            val reload = { (act.current() as? ListScreen)?.reload(); Unit }
+                            listOf(
+                                "Open" to { act.push(videoListScreen(act, s, eps, false)) },
+                                "Search this show online (wrong show?)" to { metaFolderFix(act, fref, fq, Providers.defaultId, false) { reload() } },
+                                "Set content for this video only" to { metaFolderFix(act, fref, fq, Providers.defaultId, true) { reload() } }
+                            )
+                        }
                     ) { act.push(videoListScreen(act, s, eps, false)) }
                 )
             }
