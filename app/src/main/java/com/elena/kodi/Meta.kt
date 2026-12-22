@@ -50,8 +50,14 @@ object Meta {
 
     private fun dir(ctx: Context): File = Storage.dataDir(ctx, "meta")
 
-    // ---- "Search this show online" / "Set content for this video only" on a folder: the user's own pick for that name
-    private val over = HashMap<String, String>() // "tv|name" -> "title|year", or "-" = no online details
+    // ---- "Search this show online" / "Set content for this video only" / change poster or wallpaper on a folder:
+    // the user's own pick for that name. Stored as JSON: type, provider id, name, year, own poster / fan art address, none.
+    private class Ov(val none: Boolean, val type: String, val id: String, val name: String, val year: String, val poster: String, val fanart: String) {
+        fun json(): String = JSONObject().put("none", none).put("t", type).put("id", id).put("n", name).put("y", year)
+            .put("p", poster).put("f", fanart).toString()
+    }
+
+    private val over = HashMap<String, String>()
     private var overLoaded = false
     private fun overFile(ctx: Context) = File(ctx.filesDir, "metaover.json")
     private fun rawName(ref: MetaRef) = if (ref.file != null) File(ref.file).nameWithoutExtension else ref.title
@@ -67,10 +73,19 @@ object Meta {
         }
     }
 
-    /** [name] = "" means: no online details for this one, show the plain name. */
-    @Synchronized fun setOverride(ctx: Context, ref: MetaRef, name: String, year: String) {
+    @Synchronized private fun override(ref: MetaRef): Ov? {
+        val s = over[overKey(ref)] ?: return null
+        return try {
+            val j = JSONObject(s)
+            Ov(j.optBoolean("none"), j.optString("t"), j.optString("id"), j.optString("n"), j.optString("y"), j.optString("p"), j.optString("f"))
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    @Synchronized private fun putOver(ctx: Context, ref: MetaRef, o: Ov) {
         loadOver(ctx)
-        over[overKey(ref)] = if (name.isEmpty()) "-" else "$name|$year"
+        over[overKey(ref)] = o.json()
         try {
             val j = JSONObject()
             for ((k, v) in over) j.put(k, v)
@@ -79,17 +94,30 @@ object Meta {
         }
     }
 
-    @Synchronized private fun override(ref: MetaRef): String? = over[overKey(ref)]
+    /** The user picked a title from a provider ([id] "" = no online details, show the plain name). Own pictures are reset. */
+    fun setOverride(ctx: Context, ref: MetaRef, type: String, id: String, name: String, year: String) {
+        loadOver(ctx)
+        putOver(ctx, ref, Ov(id.isEmpty(), type, id, name, year, "", ""))
+    }
+
+    /** The user chose their own poster ([poster] = true) or wallpaper (fan art) for this folder. */
+    fun setImage(ctx: Context, ref: MetaRef, poster: Boolean, url: String) {
+        loadOver(ctx)
+        val o = override(ref) ?: Ov(false, "", "", "", "", "", "")
+        putOver(ctx, ref, Ov(o.none, o.type, o.id, o.name, o.year, if (poster) url else o.poster, if (poster) o.fanart else url))
+    }
 
     private fun parse(ref: MetaRef): Pair<String, String> {
         val o = override(ref)
-        if (o != null && o != "-") return Pair(o.substringBeforeLast('|'), o.substringAfterLast('|', ""))
+        if (o != null && !o.none && o.name.isNotEmpty()) return Pair(o.name, o.year)
         return clean(rawName(ref))
     }
 
     private fun key(ref: MetaRef): String {
         val (t, y) = parse(ref)
-        val md = MessageDigest.getInstance("MD5").digest("${ref.tv}|${t.lowercase()}|$y".toByteArray())
+        val o = override(ref)
+        val extra = if (o == null) "" else "|${o.id}|${o.poster}|${o.fanart}"
+        val md = MessageDigest.getInstance("MD5").digest("${ref.tv}|${t.lowercase()}|$y$extra".toByteArray())
         return md.joinToString("") { "%02x".format(it) }.take(12)
     }
 
@@ -177,10 +205,51 @@ object Meta {
 
     private fun lookup(ctx: Context, ref: MetaRef): MetaInfo? {
         loadOver(ctx)
+        val ov = override(ref)
+        val base = lookupBase(ctx, ref, ov)
+        if (ov == null || (ov.poster.isEmpty() && ov.fanart.isEmpty())) return base
+        // the user's own pictures win
+        val k = key(ref)
+        var poster = base?.poster
+        var fanart = base?.fanart
+        if (ov.poster.startsWith("http")) {
+            val f = File(dir(ctx), "${k}_cp.jpg")
+            if ((f.isFile && f.length() > 1000) || download(ov.poster, f, 600)) poster = "img:file:" + f.absolutePath
+        }
+        if (ov.fanart.startsWith("http")) {
+            val f = File(dir(ctx), "${k}_cf.jpg")
+            if ((f.isFile && f.length() > 1000) || download(ov.fanart, f, 1280)) fanart = "img:file:" + f.absolutePath
+        }
+        return MetaInfo(
+            base?.title ?: parse(ref).first, base?.year ?: "", base?.rating ?: "", base?.genres ?: "", base?.plot ?: "", poster, fanart
+        )
+    }
+
+    /** The title the user picked from a provider: details and pictures come from that exact entry. */
+    private fun fromProvider(ctx: Context, ref: MetaRef, ov: Ov, loc: MetaInfo?): MetaInfo? {
+        val m = LibScan.meta(ctx, ov.type, ov.id, false)
+        val k = key(ref)
+        val pu = m?.optString("poster") ?: ""
+        val fu = m?.optString("background") ?: ""
+        val pf = File(dir(ctx), "${k}_poster.jpg")
+        val ff = File(dir(ctx), "${k}_fanart.jpg")
+        val pOk = pu.startsWith("http") && ((pf.isFile && pf.length() > 1000) || download(pu, pf, 600))
+        val fOk = fu.startsWith("http") && ((ff.isFile && ff.length() > 1000) || download(fu, ff, 1280))
+        val gen = (m?.optJSONArray("genres") ?: m?.optJSONArray("genre"))?.let { a -> (0 until minOf(3, a.length())).joinToString(", ") { a.optString(it) } } ?: ""
+        return MetaInfo(
+            m?.optString("name")?.ifEmpty { null } ?: ov.name,
+            m?.optString("releaseInfo")?.take(4)?.ifEmpty { null } ?: ov.year,
+            m?.optString("imdbRating") ?: "", gen, m?.optString("description") ?: "",
+            if (pOk) "img:file:" + pf.absolutePath else loc?.poster, if (fOk) "img:file:" + ff.absolutePath else loc?.fanart
+        )
+    }
+
+    private fun lookupBase(ctx: Context, ref: MetaRef, ov: Ov?): MetaInfo? {
         val loc = local(ref)
+        if (ov != null && !ov.none && ov.id.isNotEmpty()) return fromProvider(ctx, ref, ov, loc)
         if (loc != null && loc.poster != null && loc.fanart != null && loc.plot.isNotEmpty()) return loc
         if (!Prefs.metaOn) return loc
-        if (override(ref) == "-") return loc
+        if (ov != null && ov.none) return loc
         val k = key(ref)
         val jf = File(dir(ctx), "$k.json")
         var cached: MetaInfo? = null

@@ -974,7 +974,9 @@ fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: Strin
                             listOf(
                                 "Open" to { act.push(videoListScreen(act, s, eps, false)) },
                                 "Search this show online (wrong show?)" to { metaFolderFix(act, fref, fq, Providers.defaultId, false) { reload() } },
-                                "Set content for this video only" to { metaFolderFix(act, fref, fq, Providers.defaultId, true) { reload() } }
+                                "Set content for this video only" to { metaFolderFix(act, fref, fq, Providers.defaultId, true) { reload() } },
+                                "Change poster (search online)" to { metaFolderImage(act, fref, true, fq) { reload() } },
+                                "Change wallpaper (search online)" to { metaFolderImage(act, fref, false, fq) { reload() } }
                             )
                         }
                     ) { act.push(videoListScreen(act, s, eps, false)) }

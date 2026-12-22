@@ -51,11 +51,43 @@ fun metaFolderFix(act: MainActivity, ref: MetaRef, query: String, prov: String =
                         return@showChoice
                     }
                     val h = hits.getOrNull(i)
-                    Meta.setOverride(act, ref, h?.name ?: "", h?.year ?: "")
+                    Meta.setOverride(act, ref, type, h?.id ?: "", h?.name ?: "", h?.year ?: "")
                     done()
                 }
             }
         }.start()
+    }
+}
+
+/** Folder menu: change the small picture (poster) or the wallpaper (fan art) by searching the providers, or by an image address. */
+fun metaFolderImage(act: MainActivity, ref: MetaRef, poster: Boolean, query: String, done: () -> Unit) {
+    val type = if (ref.tv) "series" else "movie"
+    act.promptText(if (poster) "Search posters for" else "Search wallpapers for", query) { q ->
+        act.push(AsyncList(act, if (poster) "Choose a poster" else "Choose a wallpaper") {
+            val out = ArrayList<Entry>()
+            out.add(Entry("Type an image address (URL)…", "https://…") {
+                act.promptText("Image address", "https://") { u ->
+                    Meta.setImage(act, ref, poster, u.trim())
+                    act.pop()
+                    done()
+                }
+            })
+            val seen = HashSet<String>()
+            for (p in Providers.all().filter { it.types.contains(type) && (!it.needsKey || it.key.isNotEmpty()) }) {
+                val hits = try { LibScan.search(type, q, p.id) } catch (e: Exception) { emptyList() }
+                for (h in hits.take(8)) {
+                    val url = if (poster) h.poster else (try { LibScan.meta(act, type, h.id, false)?.optString("background") } catch (e: Exception) { null } ?: "")
+                    if (!url.startsWith("http") || !seen.add(url)) continue
+                    out.add(Entry(h.name + (if (h.year.isNotEmpty()) " (${h.year})" else ""), p.name, thumb = "img:$url") {
+                        Meta.setImage(act, ref, poster, url)
+                        act.pop()
+                        done()
+                    })
+                }
+            }
+            if (out.size == 1) out.add(Entry("No pictures found for \"$q\"", "Go back and search with another name") {})
+            out
+        })
     }
 }
 

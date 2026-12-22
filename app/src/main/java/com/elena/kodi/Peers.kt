@@ -593,6 +593,8 @@ fun peerFolderScreen(act: MainActivity, p: Peer, path: String?, title: String, t
                                         l.add("Set content for this video only" to {
                                             metaFolderFix(act, fref, fq, Providers.defaultId, true) { self?.refresh() }
                                         })
+                                        l.add("Change poster (search online)" to { metaFolderImage(act, fref, true, fq) { self?.refresh() } })
+                                        l.add("Change wallpaper (search online)" to { metaFolderImage(act, fref, false, fq) { self?.refresh() } })
                                     }
                                     l
                                 }
