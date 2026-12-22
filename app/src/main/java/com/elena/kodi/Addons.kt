@@ -131,14 +131,20 @@ class AsyncList(act: MainActivity, title: String, private val loader: () -> List
             }
             act.ui.post {
                 data = r
+                loaded = true
                 reload()
             }
         }.start()
     }
 
+    private var loaded = false
+
+    /** Loads again. Once the list is on screen it stays there (same row highlighted) until the new one is ready. */
     fun refresh() {
-        data = listOf(Entry("Loading…", "Please wait") {})
-        reload()
+        if (!loaded) {
+            data = listOf(Entry("Loading…", "Please wait") {})
+            reload()
+        }
         start()
     }
 }
