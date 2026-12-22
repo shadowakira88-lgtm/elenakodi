@@ -28,7 +28,7 @@ object LibScan {
     private var loaded = false
 
     private fun store(ctx: android.content.Context) = File(ctx.filesDir, "library.json")
-    private fun metaDir(ctx: android.content.Context) = File(ctx.filesDir, "cmeta").also { it.mkdirs() }
+    private fun metaDir(ctx: android.content.Context) = Storage.dataDir(ctx, "cmeta")
 
     @Synchronized fun load(ctx: android.content.Context) {
         if (loaded) return

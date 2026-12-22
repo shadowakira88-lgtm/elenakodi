@@ -25,6 +25,38 @@ object Storage {
         0L
     }
 
+    val dataNames = listOf("meta", "cmeta", "peercache")
+
+    /** Posters / fan art ("meta"), title details ("cmeta", "peercache"): on the user's USB / SD card when it works. */
+    fun dataDir(ctx: Context, name: String): File {
+        val custom = Prefs.dataDir
+        if (custom.isNotEmpty()) {
+            // always a sub-folder of its own, so clearing can never touch other files
+            val f = File(File(custom, "ShadowKodi-data"), name)
+            if ((f.isDirectory || f.mkdirs()) && f.canWrite()) return f
+        }
+        return File(ctx.filesDir, name).also { it.mkdirs() }
+    }
+
+    /** Switches the data folder and moves what is already saved to the new place ("" = back to internal). */
+    fun moveData(ctx: Context, newPath: String): String {
+        val old = dataNames.map { dataDir(ctx, it) }
+        Prefs.dataDir = newPath
+        var failed = 0
+        for ((i, n) in dataNames.withIndex()) {
+            val to = dataDir(ctx, n)
+            val from = old[i]
+            if (from.absolutePath == to.absolutePath) continue
+            try {
+                from.copyRecursively(to, true)
+                from.deleteRecursively()
+            } catch (e: Exception) {
+                failed++
+            }
+        }
+        return if (failed == 0) "" else "Some files could not be moved; they will be looked up again."
+    }
+
     /** Deletes what is inside the folder but keeps the folder itself. */
     fun empty(f: File) {
         try {
@@ -133,14 +165,29 @@ fun storageScreen(act: MainActivity): AsyncList {
             }
         })
 
-        val pics = File(act.filesDir, "meta")
+        val dd = Storage.dataDir(act, "meta").parentFile ?: act.filesDir
+        out.add(Entry("Posters, fan art and title details folder", dd.absolutePath + " · " + Downloads.gb(Storage.dataNames.sumOf { Storage.size(Storage.dataDir(act, it)) }), "Change") {
+            Storage.choose(act, "Posters, fan art and title details", "") { p ->
+                var warn = ""
+                act.runBusy("Moving…", { warn = Storage.moveData(act, p) }) {
+                    self.refresh()
+                    act.overlay.showMessage(
+                        "Posters, fan art and title details",
+                        (if (p.isEmpty()) "Back to the internal storage." else "Saved in:\n$p/ShadowKodi-data") +
+                            "\n\nWhat was already saved was moved too." + (if (warn.isEmpty()) "" else "\n\n$warn") +
+                            "\n\nIf the drive is not plugged in, the app uses the internal storage until it is back."
+                    )
+                }
+            }
+        })
+        val pics = Storage.dataDir(act, "meta")
         out.add(Entry("Posters and fan art from the information provider", "Downloaded again (smaller) when needed · " + Downloads.gb(Storage.size(pics)), "Clear") {
             act.overlay.showChoice("Clear the posters and fan art?", listOf("Clear", "Cancel"), 1) { i ->
                 if (i == 0) act.runBusy("Clearing…", { Storage.empty(pics) }) { self.refresh() }
             }
         })
 
-        val libDirs = listOf(File(act.filesDir, "cmeta"), File(act.filesDir, "peercache"))
+        val libDirs = listOf(Storage.dataDir(act, "cmeta"), Storage.dataDir(act, "peercache"))
         out.add(Entry("Titles and details cache", "Looked up online again when needed (needs internet) · " + Downloads.gb(libDirs.sumOf { Storage.size(it) }), "Clear") {
             act.overlay.showChoice("Clear the titles and details cache?", listOf("Clear", "Cancel"), 1) { i ->
                 if (i == 0) act.runBusy("Clearing…", { libDirs.forEach { Storage.empty(it) } }) { self.refresh() }

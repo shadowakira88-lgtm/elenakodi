@@ -48,7 +48,7 @@ object Meta {
         }
     }
 
-    private fun dir(ctx: Context): File = File(ctx.filesDir, "meta").also { it.mkdirs() }
+    private fun dir(ctx: Context): File = Storage.dataDir(ctx, "meta")
 
     private fun parse(ref: MetaRef): Pair<String, String> {
         val raw = if (ref.file != null) File(ref.file).nameWithoutExtension else ref.title
@@ -154,12 +154,12 @@ object Meta {
                 val j = JSONObject(jf.readText())
                 val age = System.currentTimeMillis() - j.optLong("ts", 0)
                 if (j.optBoolean("found", false)) {
-                    val p = j.optString("poster", "")
-                    val f = j.optString("fanart", "")
+                    val pf0 = File(dir(ctx), "${k}_poster.jpg")
+                    val ff0 = File(dir(ctx), "${k}_fanart.jpg")
                     cached = MetaInfo(
                         j.optString("title"), j.optString("year"), j.optString("rating"), j.optString("genres"),
-                        j.optString("plot"), if (p.isNotEmpty() && File(p).isFile) "img:file:$p" else null,
-                        if (f.isNotEmpty() && File(f).isFile) "img:file:$f" else null
+                        j.optString("plot"), if (pf0.isFile) "img:file:" + pf0.absolutePath else null,
+                        if (ff0.isFile) "img:file:" + ff0.absolutePath else null
                     )
                 } else if (age < 7L * 24 * 3600 * 1000) {
                     return loc

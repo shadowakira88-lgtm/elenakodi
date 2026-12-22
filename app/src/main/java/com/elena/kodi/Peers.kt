@@ -485,7 +485,7 @@ fun playPeerFile(act: MainActivity, p: Peer, path: String, siblings: List<PeerEn
 }
 
 private fun peerCacheFile(act: MainActivity, key: String) =
-    java.io.File(java.io.File(act.filesDir, "peercache").also { it.mkdirs() }, Integer.toHexString(key.hashCode()) + ".json")
+    java.io.File(Storage.dataDir(act, "peercache"), Integer.toHexString(key.hashCode()) + ".json")
 
 private fun savePeerCache(act: MainActivity, key: String, items: List<PeerEntry>) {
     try {
