@@ -128,28 +128,113 @@ private fun pinChoose(act: MainActivity, key: String, poster: Boolean, query: St
     act.overlay.showChoice(if (poster) "Poster" else "Wallpaper", labels, -1) { i -> runs[i]() }
 }
 
+private class WebImg(val title: String, val thumb: String, val full: String, val w: Int, val h: Int)
+
+private fun getText(u: String, referer: String? = null): String {
+    val c = URL(u).openConnection() as HttpURLConnection
+    c.connectTimeout = 10000
+    c.readTimeout = 15000
+    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36")
+    if (referer != null) c.setRequestProperty("Referer", referer)
+    if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
+    return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+}
+
+/** Google Programmable Search, image search: needs the user's own free API key and search engine id. */
+private fun googleImages(q: String, key: String, cx: String): List<WebImg> {
+    val out = ArrayList<WebImg>()
+    val enc = java.net.URLEncoder.encode(q, "UTF-8")
+    for (start in listOf(1, 11)) {
+        val j = org.json.JSONObject(getText("https://www.googleapis.com/customsearch/v1?key=$key&cx=$cx&q=$enc&searchType=image&num=10&start=$start&safe=active"))
+        val a = j.optJSONArray("items") ?: break
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            val im = o.optJSONObject("image")
+            out.add(WebImg(o.optString("title"), im?.optString("thumbnailLink") ?: "", o.optString("link"), im?.optInt("width") ?: 0, im?.optInt("height") ?: 0))
+        }
+    }
+    return out
+}
+
+/** DuckDuckGo image search (no key needed). */
+private fun ddgImages(q: String): List<WebImg> {
+    val enc = java.net.URLEncoder.encode(q, "UTF-8")
+    val page = getText("https://duckduckgo.com/?q=$enc&iax=images&ia=images")
+    val vqd = Regex("vqd=[\"']?([0-9-]+)").find(page)?.groupValues?.get(1) ?: throw java.io.IOException("no search token")
+    val j = org.json.JSONObject(getText("https://duckduckgo.com/i.js?l=us-en&o=json&q=$enc&vqd=$vqd&f=,,,,,&p=1", "https://duckduckgo.com/"))
+    val a = j.optJSONArray("results") ?: return emptyList()
+    val out = ArrayList<WebImg>()
+    for (i in 0 until a.length()) {
+        val o = a.optJSONObject(i) ?: continue
+        out.add(WebImg(o.optString("title"), o.optString("thumbnail"), o.optString("image"), o.optInt("width"), o.optInt("height")))
+    }
+    return out
+}
+
 private fun pinSearch(act: MainActivity, key: String, poster: Boolean, query: String, tv: Boolean, done: () -> Unit) {
     val type = if (tv) "series" else "movie"
     act.promptText(if (poster) "Search posters for" else "Search wallpapers for", query) { q ->
         act.push(AsyncList(act, if (poster) "Choose a poster" else "Choose a wallpaper") {
             val out = ArrayList<Entry>()
             val seen = HashSet<String>()
-            // both kinds of title: a "movie" folder can hold a series and the other way round
+            fun add(title: String, sub: String, thumb: String, full: String) {
+                if (!full.startsWith("http") || !seen.add(full)) return
+                out.add(Entry(title.ifEmpty { q }, sub, thumb = "img:" + thumb.ifEmpty { full }) {
+                    act.pop()
+                    pinSave(act, key, poster, done) {
+                        try {
+                            httpBytes(full)
+                        } catch (e: Exception) {
+                            null
+                        } ?: (if (thumb.startsWith("http")) httpBytes(thumb) else null)
+                    }
+                })
+            }
+            // 1. the web: Google when abang gave a key, else DuckDuckGo
+            val webQ = q + (if (poster && !q.lowercase().contains("poster")) " poster" else if (!poster && !q.lowercase().contains("wallpaper")) " wallpaper" else "")
+            val useGoogle = Prefs.gKey.isNotEmpty() && Prefs.gCx.isNotEmpty()
+            var webErr: String? = null
+            try {
+                var imgs = if (useGoogle) googleImages(webQ, Prefs.gKey, Prefs.gCx) else ddgImages(webQ)
+                val fit = imgs.filter { (it.w <= 0 || it.h <= 0) || (if (poster) it.h >= it.w * 1.2 else it.w >= it.h * 1.3) }
+                if (fit.size >= 3) imgs = fit
+                for (m in imgs) add(m.title, (if (useGoogle) "Google" else "Web") + (if (m.w > 0) " · ${m.w}×${m.h}" else ""), m.thumb, m.full)
+            } catch (e: Exception) {
+                webErr = e.message ?: e.toString()
+            }
+            // 2. the information providers
             for (p in Providers.all().filter { (it.types.contains("series") || it.types.contains("movie")) && (!it.needsKey || it.key.isNotEmpty()) }) {
                 for (t in listOf(type, if (tv) "movie" else "series")) {
                     if (!p.types.contains(t)) continue
                     val hits = try { LibScan.search(t, q, p.id) } catch (e: Exception) { emptyList() }
                     for (h in hits.take(8)) {
                         val url = if (poster) h.poster else (try { LibScan.meta(act, t, h.id, false)?.optString("background") } catch (e: Exception) { null } ?: "")
-                        if (!url.startsWith("http") || !seen.add(url)) continue
-                        out.add(Entry(h.name + (if (h.year.isNotEmpty()) " (${h.year})" else ""), p.name, thumb = "img:$url") {
-                            act.pop()
-                            pinSave(act, key, poster, done) { httpBytes(url) }
-                        })
+                        add(h.name + (if (h.year.isNotEmpty()) " (${h.year})" else ""), p.name, url, url)
                     }
                 }
             }
-            if (out.isEmpty()) out.add(Entry("No pictures found for \"$q\"", "Go back and search with another name") {})
+            if (webErr != null) out.add(0, Entry("Web search did not work", webErr) {})
+            out.add(0, Entry(
+                if (useGoogle) "Google image search is ON" else "Use Google image search…",
+                if (useGoogle) "Tap to change the key or the search engine ID" else "Enter a free key (without it the results come from DuckDuckGo)"
+            ) {
+                act.promptText("Google API key", Prefs.gKey) { k ->
+                    act.promptText("Search engine ID (cx)", Prefs.gCx) { cx ->
+                        Prefs.gKey = k.trim()
+                        Prefs.gCx = cx.trim()
+                        act.overlay.showMessage("Google image search", "Saved. Go back and search again.", "OK", true)
+                    }
+                }
+            })
+            out.add(1, Entry("How to get the Google key", "Free, 100 searches a day") {
+                act.overlay.showMessage(
+                    "Google image search",
+                    "1. Make a search engine at programmablesearchengine.google.com: turn on \"Image search\" and \"Search the entire web\", then copy its ID (cx).\n" +
+                        "2. Get an API key for \"Custom Search API\" at console.cloud.google.com.\n" +
+                        "3. Come back, tap \"Use Google image search\" and enter the key and the ID."
+                )
+            })
+            if (out.size <= 1) out.add(Entry("No pictures found for \"$q\"", "Go back and search with another name") {})
             out
         })
     }

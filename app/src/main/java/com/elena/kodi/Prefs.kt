@@ -54,6 +54,9 @@ object Prefs {
     var torrentDir by StrPref("torrentDir", "")
     /** Folder for posters, fan art and title details ("" = the app's own folder). Only its "ShadowKodi-data" sub-folder is used. */
     var dataDir by StrPref("dataDir", "")
+    /** Google Programmable Search (image search): API key and search engine id, both free from Google. */
+    var gKey by StrPref("gKey", "")
+    var gCx by StrPref("gCx", "")
     var dnsOn by BoolPref("dnsOn", false)
     var vlcDec by IntPref("vlcDec", 0) // 0 auto, 1 hardware, 2 software
     var engine by IntPref("engine", 0) // 0 auto (ExoPlayer, mpv/VLC when it fails), 1 ExoPlayer only, 2 VLC always, 3 mpv always
