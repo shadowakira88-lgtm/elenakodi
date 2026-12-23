@@ -35,7 +35,7 @@ fun metaFolderFix(act: MainActivity, ref: MetaRef, query: String, prov: String =
                     "Search again with another name…" +
                     (if (anyProvider) listOf("Search with another provider… (now: ${Providers.byId(prov)?.name ?: prov})") else emptyList()) +
                     "None of these — show the folder name"
-                act.overlay.showChoice(if (hits.isEmpty()) "Nothing found for \"$q\"" else "Which one is it?", labels, 0) { i ->
+                act.overlay.showChoice(if (hits.isEmpty()) "Nothing found for \"$q\"" + ((Providers.byId(prov) as? Providers.Tmdb)?.lastError?.takeIf { it.isNotEmpty() }?.let { " – $it" } ?: "") else "Which one is it?", labels, 0) { i ->
                     if (i == hits.size) {
                         metaFolderFix(act, ref, q, prov, anyProvider, done)
                         return@showChoice
@@ -103,7 +103,7 @@ fun libFixMatch(act: MainActivity, type: String, query: String, prov: String = P
                 val labels = hits.map { h -> h.name + (if (h.year.isNotEmpty()) " (${h.year})" else "") } +
                     "Search again with another name…" + (if (fileKey != null) listOf("Search with another provider… (now: ${Providers.byId(prov)?.name ?: prov})") else emptyList()) +
                     "None of these — show the file name"
-                act.overlay.showChoice(if (hits.isEmpty()) "Nothing found for \"$q\"" else "Which one is it?", labels, 0) { i ->
+                act.overlay.showChoice(if (hits.isEmpty()) "Nothing found for \"$q\"" + ((Providers.byId(prov) as? Providers.Tmdb)?.lastError?.takeIf { it.isNotEmpty() }?.let { " – $it" } ?: "") else "Which one is it?", labels, 0) { i ->
                     if (i == hits.size) {
                         libFixMatch(act, type, q, prov, fileKey, done)
                         return@showChoice
