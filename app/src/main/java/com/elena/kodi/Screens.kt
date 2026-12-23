@@ -479,7 +479,7 @@ class EntryCell(c: Context) : LinearLayout(c) {
         } else {
             pb.visibility = View.GONE
         }
-        val th = e.pinKey?.let { k -> ImgPins.get(context, k).let { it.second ?: it.first } } ?: e.thumb
+        val th = e.pinKey?.let { k -> ImgPins.get(context, k).first } ?: e.thumb
         if (th != null && Prefs.thumbs) {
             iv.visibility = View.VISIBLE
             iv.tag = th
@@ -942,6 +942,7 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
         }
         out
     }
+    self.enableDetail()
     return self
 }
 
