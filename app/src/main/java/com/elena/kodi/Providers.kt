@@ -22,7 +22,8 @@ object Providers {
         abstract fun search(type: String, q: String, key: String): List<LibScan.Hit>
         abstract fun meta(type: String, id: String, key: String): JSONObject?
         open val keyHelp: String = ""
-        val key: String get() = Prefs.sp.getString("pkey_$id", "") ?: ""
+        // TMDb also uses the key typed in Settings → Online details, so it works from either place
+        val key: String get() = (Prefs.sp.getString("pkey_$id", "") ?: "").trim().ifEmpty { if (id == "tmdb") Prefs.tmdbKey.trim() else "" }
         fun prefixed(raw: String) = if (id == "cinemeta") raw else "$id:$raw"
     }
 
@@ -147,8 +148,29 @@ object Providers {
         private val img = "https://image.tmdb.org/t/p/"
         override val keyHelp = "Free API key (v3 auth): create an account on themoviedb.org → Settings → API."
 
-        private fun get(path: String, key: String, extra: String = ""): JSONObject? =
-            json(Net.get("$api$path?api_key=${enc(key)}&language=en-US$extra", 20000))
+        // a short key (v3) goes in the address; the long "API Read Access Token" (v4) is sent as a Bearer header
+        private fun get(path: String, key: String, extra: String = ""): JSONObject? = try {
+            val k = key.trim()
+            val bearer = k.length > 40
+            val u = "$api$path?language=en-US$extra" + if (bearer) "" else "&api_key=${enc(k)}"
+            val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 10000
+            c.readTimeout = 20000
+            c.setRequestProperty("User-Agent", "ElenaKodi/1.0 (Android)")
+            c.setRequestProperty("Accept", "application/json")
+            if (bearer) c.setRequestProperty("Authorization", "Bearer $k")
+            if (c.responseCode !in 200..299) {
+                lastError = if (c.responseCode == 401) "TMDb refused the key (401). Check it is copied fully." else "TMDb error ${c.responseCode}"
+                null
+            } else {
+                lastError = ""
+                json(c.inputStream.bufferedReader().use { it.readText() })
+            }
+        } catch (e: Exception) {
+            lastError = "TMDb: " + (e.message ?: "no connection")
+            null
+        }
+        var lastError: String = ""
 
         override fun search(type: String, q: String, key: String): List<LibScan.Hit> {
             if (key.isEmpty()) return emptyList()
