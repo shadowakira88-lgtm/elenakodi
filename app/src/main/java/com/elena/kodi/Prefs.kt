@@ -150,6 +150,12 @@ object Prefs {
     var inAppKeyboard by BoolPref("in_app_kb", true)
     var ffmpeg by IntPref("ffmpeg", 1)
 
+    // --- TV Channel ---
+    var tvBuiltin by BoolPref("tvBuiltin", true)
+    /** The user's own M3U playlists / XMLTV guides, one link per line. */
+    var tvLists by StrPref("tvLists", "")
+    var tvGuides by StrPref("tvGuides", "")
+
     // --- System ---
     var autoUpdate by BoolPref("autoUpdate", true)
     var menuSize by IntPref("menuSize", 1)
@@ -197,8 +203,8 @@ enum class Act(val label: String, vararg val defaults: Int) {
     SEEK_FWD("Seek forward (small)", KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD),
     SEEK_BACK_BIG("Seek back (big)", KeyEvent.KEYCODE_DPAD_DOWN),
     SEEK_FWD_BIG("Seek forward (big)", KeyEvent.KEYCODE_DPAD_UP),
-    PREV("Previous video", KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_PAGE_UP),
-    NEXT("Next video", KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_PAGE_DOWN),
+    PREV("Previous video", KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_DOWN),
+    NEXT("Next video", KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_UP),
     SUB_MENU("Subtitle menu", KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_S),
     AUDIO_MENU("Audio menu", KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_A),
     QUICK_MENU("Quick settings", KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_M),
