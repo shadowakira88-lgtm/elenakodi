@@ -1837,9 +1837,117 @@ class PlayerActivity : Activity(), Player.Listener {
             labels.add("\uD83D\uDCC1 ${d.name}")
             acts.add { browseSubFiles(d) }
         }
+        labels.add("\uD83D\uDCE1 Paired devices (search)…")
+        acts.add { peerSubDevices() }
         labels.add("Use Android file picker…")
         acts.add { pickSubFile() }
         overlay.showChoice(dir.absolutePath.replace("/storage/emulated/0", "Internal"), labels, if (subs.isNotEmpty()) labels.indexOfFirst { it.startsWith("\uD83D\uDCC4") } else 0) { i -> acts[i]() }
+    }
+
+    // ------------------------------------------------------------ subtitle files on paired devices
+
+    private fun peerSubDevices() {
+        overlay.showMessage("Paired devices", "Looking for paired devices…", null)
+        Thread {
+            val devs = try { Peers.all(this) } catch (e: Exception) { emptyList() }
+            ui.post {
+                overlay.dismiss()
+                if (devs.isEmpty()) {
+                    overlay.showMessage("Paired devices", "No paired device yet. Pair one in Shadow Explorer first.")
+                    return@post
+                }
+                overlay.showChoice("Subtitles on a paired device", devs.map { it.name }, 0) { i -> peerSubMenu(devs[i]) }
+            }
+        }.start()
+    }
+
+    private fun peerSubMenu(p: Peer) {
+        val def = SubSearch.guess(titleOf(curPath()?.let { cleanUrl(it) } ?: "")).first
+        overlay.showChoice(p.name, listOf("Search by name…", "Browse folders"), 0) { i ->
+            if (i == 0) promptText("Subtitle name to search", def) { q -> peerSubSearch(p, q) } else peerSubBrowse(p, null, false)
+        }
+    }
+
+    private fun peerSubBrowse(p: Peer, dir: String?, top: Boolean) {
+        overlay.showMessage(p.name, "Opening…", null)
+        Thread {
+            val res = try { if (dir == null) Peers.roots(p) else Peers.list(p, dir) } catch (e: Exception) { null }
+            ui.post {
+                overlay.dismiss()
+                if (res == null) {
+                    overlay.showMessage(p.name, "Cannot reach this device now. Is it on, and is sharing ON for this phone?")
+                    return@post
+                }
+                val labels = ArrayList<String>()
+                val acts = ArrayList<() -> Unit>()
+                if (dir != null) {
+                    labels.add("‹ Up")
+                    acts.add { if (top) peerSubBrowse(p, null, false) else peerSubBrowse(p, dir.trimEnd('/').substringBeforeLast('/', "").ifEmpty { null }, false) }
+                }
+                val kids = res.sortedBy { it.name.lowercase() }
+                for (f in kids.filter { !it.dir && it.name.substringAfterLast('.', "").lowercase() in SUB_FILE_EXT }) {
+                    labels.add("\uD83D\uDCC4 ${f.name}")
+                    acts.add { peerSubLoad(p, f) }
+                }
+                for (d in kids.filter { it.dir }) {
+                    labels.add("\uD83D\uDCC1 ${d.name}")
+                    acts.add { peerSubBrowse(p, d.path, dir == null) }
+                }
+                if (labels.isEmpty()) labels.add("Nothing here").also { acts.add { } }
+                overlay.showChoice(p.name + (dir?.let { " · $it" } ?: ""), labels, 0) { i -> acts[i]() }
+            }
+        }.start()
+    }
+
+    private fun peerSubSearch(p: Peer, q: String) {
+        val tokens = q.lowercase().split(Regex("[\\s._-]+")).filter { it.isNotEmpty() }
+        val status = overlay.showMessage("Searching ${p.name}", "Looking for \"$q\"… (press Back to stop)", null)
+        Thread {
+            val found = ArrayList<PeerEntry>()
+            val queue = kotlin.collections.ArrayDeque<Pair<String, Int>>()
+            try { Peers.roots(p).forEach { queue.add(Pair(it.path, 0)) } } catch (e: Exception) { }
+            var visited = 0
+            val end = System.currentTimeMillis() + 60_000
+            while (queue.isNotEmpty() && overlay.isOpen && found.size < 60 && visited < 800 && System.currentTimeMillis() < end) {
+                val (d, depth) = queue.removeFirst()
+                val items = try { Peers.list(p, d) } catch (e: Exception) { continue }
+                visited++
+                if (visited % 8 == 0) runOnUiThread { status("Looked in $visited folders, ${found.size} found…") }
+                for (e in items) {
+                    if (e.dir) {
+                        if (depth < 6 && !e.name.startsWith(".") && e.name != "Android") queue.add(Pair(e.path, depth + 1))
+                    } else if (e.name.substringAfterLast('.', "").lowercase() in SUB_FILE_EXT) {
+                        val n = e.name.lowercase()
+                        if (tokens.all { it in n }) found.add(e)
+                    }
+                }
+            }
+            val stopped = !overlay.isOpen
+            ui.post {
+                if (stopped) return@post
+                overlay.dismiss()
+                if (found.isEmpty()) {
+                    overlay.showMessage(p.name, "No subtitle file with \"$q\" in its name was found (looked in $visited folders).")
+                    return@post
+                }
+                val labels = found.map { "\uD83D\uDCC4 ${it.name}   (${it.path.substringBeforeLast('/').substringAfterLast('/')})" }
+                overlay.showChoice("${found.size} found on ${p.name}", labels, 0) { i -> peerSubLoad(p, found[i]) }
+            }
+        }.start()
+    }
+
+    private fun peerSubLoad(p: Peer, f: PeerEntry) {
+        Thread {
+            try {
+                val bytes = Peers.fetchBytes(p, f.path)
+                ui.post {
+                    extSubs = extSubs + SubSource(f.name, f.name.lowercase(), null, bytes)
+                    pickExternal(extSubs.size - 1)
+                }
+            } catch (e: Exception) {
+                ui.post { toast("Could not read that subtitle: ${e.message}") }
+            }
+        }.start()
     }
 
     private fun loadSubFile(f: File) {

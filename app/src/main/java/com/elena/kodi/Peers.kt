@@ -368,6 +368,27 @@ object Peers {
         getJson(p, ep, listOf("id" to id))
     }
 
+    /** A small file (a subtitle) from a paired device, whole. */
+    fun fetchBytes(p: Peer, path: String, max: Int = 5_000_000): ByteArray {
+        val c = open(p, base(p), "get", listOf("path" to path), 8000)
+        try {
+            if (c.responseCode != 200) throw java.io.IOException("HTTP ${c.responseCode}")
+            val buf = java.io.ByteArrayOutputStream()
+            c.inputStream.use { ins ->
+                val b = ByteArray(16384)
+                while (true) {
+                    val n = ins.read(b)
+                    if (n < 0) break
+                    buf.write(b, 0, n)
+                    if (buf.size() > max) throw java.io.IOException("File is too big for a subtitle")
+                }
+            }
+            return buf.toByteArray()
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun roots(p: Peer): List<PeerEntry> {
         val a = getJson(p, "info", emptyList()).optJSONArray("roots") ?: return emptyList()
         return (0 until a.length()).map {

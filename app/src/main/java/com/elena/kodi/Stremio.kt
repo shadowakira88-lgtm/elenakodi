@@ -374,10 +374,7 @@ private fun streamItems(act: MainActivity, type: String, id: String, display: St
             val risk = DeviceCaps.verdict(name + " " + desc)
             val subLine0 = if (isTorrent && size != null) "$firstLine  ·  $size" else firstLine
             val subLine = if (risk != null) "[$risk] $subLine0" else subLine0
-            out.add(
-                Pair(
-                    resKey(name + " " + desc) + (if (risk != null) "|risky" else ""),
-                    Entry(
+            val ent = Entry(
                         title = if (size != null) "$name  ·  $size" else name,
                         sub = subLine,
                         right = right,
@@ -392,13 +389,43 @@ private fun streamItems(act: MainActivity, type: String, id: String, display: St
                             l.add("Download subtitles only" to { downloadSubsOnly(act, s, firstLine, type, id) })
                             l
                         }
-                    ) { playStream(act, s, type, id, display) }
-                )
-            )
+            ) { playStream(act, s, type, id, display) }
+            StreamSrc[ent] = Pair(s, firstLine)
+            out.add(Pair(resKey(name + " " + desc) + (if (risk != null) "|risky" else ""), ent))
         }
     }
     if (out.isEmpty()) out.add(Pair("", Entry("No streams found", "The installed addons returned nothing for this title") {}))
     return out
+}
+
+/** The stream (addon JSON) and first line behind each row of the torrent list, for the "subtitles only (multiple)" option. */
+private val StreamSrc: MutableMap<Entry, Pair<JSONObject, String>> = java.util.Collections.synchronizedMap(java.util.IdentityHashMap())
+
+/** Subtitle files only, from several torrents of the list at once (best seeded first). */
+private fun downloadSubsMany(act: MainActivity, rows: List<Entry>, type: String, id: String) {
+    class T(val s: JSONObject, val line: String, val seeds: Int)
+    val ts = rows.mapNotNull { e ->
+        val src = StreamSrc[e] ?: return@mapNotNull null
+        if (!src.first.has("infoHash")) null
+        else T(src.first, src.second, Regex("(\\d+)").find(e.right)?.groupValues?.get(1)?.toIntOrNull() ?: 0)
+    }.sortedByDescending { it.seeds }
+    if (ts.isEmpty()) {
+        act.overlay.showMessage("Subtitles", "There is no torrent in this list.")
+        return
+    }
+    val counts = listOf(5, 10, 20).filter { it < ts.size } + minOf(ts.size, 60)
+    val labels = counts.mapIndexed { i, n -> if (i == counts.size - 1) "All shown (${n}${if (ts.size > 60) ", the 60 best seeded" else ""})" else "The $n best seeded" }
+    act.overlay.showChoice("Subtitle files only, from how many torrents?", labels, counts.size - 1) { i ->
+        val pick = ts.take(counts[i])
+        val meta = if (id.isNotEmpty()) "$type|$id" else ""
+        for (t in pick) {
+            val fileName = t.s.optJSONObject("behaviorHints")?.optString("filename", "")?.ifEmpty { null } ?: t.line
+            val base = fileName.substringBeforeLast('.').ifEmpty { id }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            val idx = if (t.s.has("fileIdx")) t.s.optInt("fileIdx", -1) else -1
+            Downloads.addSubsOnlyTorrent(act, t.s.optString("infoHash"), idx, torrentTrackers(t.s), base, meta)
+        }
+        act.overlay.showMessage("Subtitles", "Started ${pick.size} subtitle downloads (small files).\nThey are saved in the download folder, named after each video.\n\nSee progress in Add-ons → Downloads.")
+    }
 }
 
 private fun streamEntries(act: MainActivity, type: String, id: String, display: String): List<Entry> =
@@ -448,6 +475,12 @@ class StreamScreen(act: MainActivity, private val type: String, private val id: 
         val sorted = f.sortedBy { if (isRisky(it)) 1 else 0 }.map { it.second }.toMutableList()
         val hidden = items.count { isRisky(it) }
         if (sorted.isEmpty()) sorted.add(Entry("Nothing here", "Pick another resolution on the left") {})
+        else if (f.any { it.second.let { e -> StreamSrc[e]?.first?.has("infoHash") == true } }) {
+            val rowsNow = f.map { it.second }
+            sorted.add(0, Entry("\u2B07 Download subtitles only (multiple)…", "Get the subtitle files of all, or the best seeded, torrents in this list") {
+                downloadSubsMany(act, rowsNow, type, id)
+            })
+        }
         if (Prefs.onlyPlayable && hidden > 0) {
             sorted.add(
                 Entry(
