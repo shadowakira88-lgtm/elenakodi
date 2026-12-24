@@ -125,6 +125,29 @@ object Peers {
 
     fun find(ctx: Context, id: String): Peer? = all(ctx).firstOrNull { it.id == id }
 
+    /** This phone's own device id in Shadow Explorer (how other paired devices know this phone); "" if unknown. */
+    fun selfId(ctx: Context): String {
+        try {
+            ctx.contentResolver.query(Uri.parse(EXPLORER_URI), null, null, null, null)?.use { c ->
+                val k = c.getColumnIndex("self")
+                if (k >= 0 && c.moveToFirst()) {
+                    val v = c.getString(k) ?: ""
+                    if (v.isNotEmpty()) Prefs.sp.edit().putString("self_id", v).apply()
+                }
+            }
+        } catch (e: Exception) {
+        }
+        return Prefs.sp.getString("self_id", "") ?: ""
+    }
+
+    /**
+     * Asks a paired device to play the same video now (Shadow Explorer's /api/cast).
+     * [from] is the device that has the file ("" = [path] is a web address, or a file on the target device itself).
+     */
+    fun cast(p: Peer, from: String, path: String, name: String, posMs: Long) {
+        putJson(p, "cast", JSONObject().put("from", from).put("path", path).put("name", name).put("pos", posMs))
+    }
+
     /** Pairing code from Elena Explorer ("My pairing code"): ELX1-<base64 json>. */
     fun addCode(code: String): String? {
         return try {

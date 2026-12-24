@@ -379,7 +379,8 @@ class PlayerActivity : Activity(), Player.Listener {
             Pair("▶|") { handleAct(Act.NEXT, 0) },
             Pair("≡") { handleAct(Act.QUICK_MENU, 0) },
             Pair("Subtitles") { handleAct(Act.SUB_MENU, 0) },
-            Pair("Audio") { handleAct(Act.AUDIO_MENU, 0) }
+            Pair("Audio") { handleAct(Act.AUDIO_MENU, 0) },
+            Pair("") { showCastMenu() }
         )
         for ((i, bt) in btns.withIndex()) {
             if (i == 3) {
@@ -389,7 +390,15 @@ class PlayerActivity : Activity(), Player.Listener {
             }
             val lp = LinearLayout.LayoutParams(WRAP, WRAP)
             lp.leftMargin = dp(8)
-            r2.addView(touchBtn(bt.first, bt.second), lp)
+            val tb = touchBtn(bt.first, bt.second)
+            if (bt.first.isEmpty()) {
+                // the Cast symbol (no text): a small screen with waves
+                val d = CastIcon(Color.WHITE)
+                d.setBounds(0, 0, dp(26), dp(22))
+                tb.setCompoundDrawables(d, null, null, null)
+                tb.contentDescription = "Cast"
+            }
+            r2.addView(tb, lp)
         }
         bottom.addView(r2, LinearLayout.LayoutParams(MATCH, WRAP))
 
@@ -830,6 +839,61 @@ class PlayerActivity : Activity(), Player.Listener {
                         toast("Downloading subtitle…")
                         loadRemoteSub(files[fi].url, l)
                     }
+                }
+            }
+        }.start()
+    }
+
+    /** Cast button: pick a paired device that plays this same video too, starting from where this one is now. */
+    private fun showCastMenu() {
+        val p = player ?: return
+        val cur = curPath() ?: return
+        val title = (intent.getStringExtra("title")?.takeIf { it.isNotBlank() } ?: titleOf(cleanUrl(cur)))
+        val pos = p.currentPosition
+        // work out where the video really lives, so the other device can reach it
+        var from = ""      // device that owns the file ("" = a web address)
+        var path = ""
+        val u = cleanUrl(cur)
+        if (u.startsWith("http://127.0.0.1:") && u.contains("/f/")) {
+            val up = Uri.parse(u)
+            from = up.pathSegments.getOrNull(1) ?: ""
+            path = up.getQueryParameter("path") ?: ""
+        } else if (u.startsWith("http://127.0.0.1") || u.startsWith("http://localhost") || u.startsWith("content:")) {
+            overlay.showMessage("Cast", "This video is served from inside this app (a torrent or another app's file), so another device cannot reach it. Cast works for files and internet links.")
+            return
+        } else if (u.startsWith("http://") || u.startsWith("https://")) {
+            path = u
+        } else {
+            path = u.removePrefix("file://")
+            from = "self"
+        }
+        if (path.isEmpty()) return
+        val st = overlay.showMessage("Cast", "Looking for paired devices…", null)
+        Thread {
+            val devs = try { Peers.all(this) } catch (e: Exception) { emptyList() }
+            val me = if (from == "self") Peers.selfId(this) else ""
+            runOnUiThread {
+                overlay.dismiss()
+                if (devs.isEmpty()) {
+                    overlay.showMessage("Cast", "No paired device. Pair another device in Shadow Explorer first.")
+                    return@runOnUiThread
+                }
+                if (from == "self" && me.isEmpty()) {
+                    overlay.showMessage("Cast", "Update Shadow Explorer on this device (it must tell Shadow Kodi its own name) and try again.")
+                    return@runOnUiThread
+                }
+                overlay.showChoice("Cast to…", devs.map { it.name }, 0) { i ->
+                    val t = devs[i]
+                    val src = if (from == "self") me else from
+                    // a file that already lives on the target device is simply played from there
+                    val fromSend = if (src == t.id) "" else src
+                    toast("Sending to ${t.name}…")
+                    Thread {
+                        val err = try { Peers.cast(t, fromSend, path, title, pos); null } catch (e: Exception) { e.message ?: "Failed" }
+                        runOnUiThread {
+                            if (err == null) toast("Playing on ${t.name} too") else overlay.showMessage("Cast", "Could not cast: $err\n\nUpdate Shadow Explorer on ${t.name} if it is old, and make sure it is switched on.")
+                        }
+                    }.start()
                 }
             }
         }.start()
