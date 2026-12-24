@@ -59,7 +59,7 @@ object TvRepo {
         private set
     @Volatile var guideLoading = false
         private set
-    @Volatile private var guide: Map<TvChannel, List<TvProg>> = emptyMap()
+    @Volatile private var guide: Map<String, List<TvProg>> = emptyMap()
     @Volatile private var listAt = 0L
     @Volatile private var guideAt = 0L
 
@@ -78,7 +78,7 @@ object TvRepo {
         main.post { for (l in listeners.toList()) l() }
     }
 
-    fun progs(c: TvChannel): List<TvProg> = guide[c] ?: emptyList()
+    fun progs(c: TvChannel): List<TvProg> = guide[c.id] ?: emptyList()
 
     /** What is on at [t], and what comes after it. */
     fun nowNext(c: TvChannel, t: Long = System.currentTimeMillis()): Pair<TvProg?, TvProg?> {
@@ -235,7 +235,7 @@ object TvRepo {
         if (chs.isEmpty()) return
         val from = System.currentTimeMillis() - 3 * 3600_000L
         val to = from + 51 * 3600_000L
-        val got = HashMap<TvChannel, List<TvProg>>()
+        val got = HashMap<String, List<TvProg>>()
         val names = HashMap<String, MutableList<Int>>()
         val ids = HashMap<String, MutableList<Int>>()
         for ((i, c) in chs.withIndex()) {
@@ -250,7 +250,7 @@ object TvRepo {
             try {
                 val f = fetch(dir, u, if (force) 0L else GUIDE_AGE)
                 val r = open(f).use { Xmltv.parse(it, if (u in own) ids else emptyMap(), names, from, to) }
-                for ((i, l) in r) if (chs[i] !in got) got[chs[i]] = l
+                for ((i, l) in r) if (chs[i].id !in got) got[chs[i].id] = l
             } catch (e: Exception) {
                 err = "${u.substringAfterLast('/')}: ${e.message}"
             }
@@ -567,7 +567,7 @@ class TvGrid(c: Context) : View(c) {
     fun setRows(l: List<TvChannel>) {
         val cur = channel()
         rows = l
-        val k = if (cur != null) l.indexOf(cur) else -1
+        val k = if (cur != null) l.indexOfFirst { it.id == cur.id } else -1
         row = if (k >= 0) k else row.coerceIn(0, maxOf(0, l.size - 1))
         if (cursor < minT()) cursor = System.currentTimeMillis()
         if (left < minT()) left = minT()

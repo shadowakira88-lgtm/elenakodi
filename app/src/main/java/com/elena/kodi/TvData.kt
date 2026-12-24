@@ -25,6 +25,8 @@ class TvChannel(
     val number: Int = 0,
     val builtin: Boolean = false
 ) {
+    /** Stays the same when the lists are read again. */
+    val id: String = name + "|" + streams[0].url
     /** Which of [streams] is used now. */
     @Volatile var pick = 0
     val stream: TvStream get() = streams[pick.coerceIn(0, streams.size - 1)]
