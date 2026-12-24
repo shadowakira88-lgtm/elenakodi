@@ -92,6 +92,13 @@ class PlayerActivity : Activity(), Player.Listener {
     private var swTarget = 0L
     private var swiping = false
     private lateinit var topBar: View
+    /** The TV channel playing now (null = an ordinary video). */
+    private var live: TvChannel? = null
+    private lateinit var chBtn: TextView
+    private val seekBtns = ArrayList<TextView>()
+    private var httpFactory: androidx.media3.datasource.okhttp.OkHttpDataSource.Factory? = null
+    /** Addresses of this channel that already failed since it was chosen. */
+    private val liveTried = HashSet<String>()
     private lateinit var bottomBar: View
 
     private var curSurface: android.view.Surface? = null
@@ -380,6 +387,7 @@ class PlayerActivity : Activity(), Player.Listener {
             Pair("≡") { handleAct(Act.QUICK_MENU, 0) },
             Pair("Subtitles") { handleAct(Act.SUB_MENU, 0) },
             Pair("Audio") { handleAct(Act.AUDIO_MENU, 0) },
+            Pair("Channels") { showChannelList() },
             Pair("") { showCastMenu() }
         )
         for ((i, bt) in btns.withIndex()) {
@@ -391,6 +399,11 @@ class PlayerActivity : Activity(), Player.Listener {
             val lp = LinearLayout.LayoutParams(WRAP, WRAP)
             lp.leftMargin = dp(8)
             val tb = touchBtn(bt.first, bt.second)
+            if (bt.first == "Channels") {
+                chBtn = tb
+                tb.visibility = View.GONE
+            }
+            if (i == 2 || i == 3) seekBtns.add(tb)
             if (bt.first.isEmpty()) {
                 // the Cast symbol (no text): a small screen with waves
                 val d = CastIcon(Color.WHITE)
@@ -412,14 +425,14 @@ class PlayerActivity : Activity(), Player.Listener {
         seek.isFocusable = true
         seek.onScrub = { f ->
             val p = player
-            if (p != null && p.duration != C.TIME_UNSET) {
+            if (p != null && p.duration != C.TIME_UNSET && live == null) {
                 curTv.text = fmtTime((f * p.duration).toLong())
                 showOsd(false)
             }
         }
         seek.onSeek = { f ->
             val p = player
-            if (p != null && p.duration != C.TIME_UNSET) p.seekTo((f * p.duration).toLong())
+            if (p != null && p.duration != C.TIME_UNSET && live == null) p.seekTo((f * p.duration).toLong())
         }
         r1.addView(pauseTv)
         val clp = LinearLayout.LayoutParams(WRAP, WRAP)
@@ -471,6 +484,11 @@ class PlayerActivity : Activity(), Player.Listener {
                 val dx = e.x - swX
                 val dy = e.y - swY
                 if (!swiping && Math.abs(dx) > dp(24) && Math.abs(dx) > Math.abs(dy) * 1.4f) swiping = true
+                if (live != null) {
+                    // live TV: a swipe changes the channel
+                    if (swiping) swTarget = if (dx < 0) 1L else -1L
+                    return true
+                }
                 if (swiping) {
                     val dur = if (p.duration == C.TIME_UNSET) Long.MAX_VALUE else p.duration
                     val w = ov.width.coerceAtLeast(1)
@@ -485,7 +503,9 @@ class PlayerActivity : Activity(), Player.Listener {
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (swiping) {
+                if (swiping && live != null) {
+                    zap(swTarget.toInt())
+                } else if (swiping) {
                     p.seekTo(swTarget)
                     showOsd(true)
                 } else if (osdOn) hideOsd() else showOsd(true)
@@ -570,6 +590,7 @@ class PlayerActivity : Activity(), Player.Listener {
         if (subMode == 1 && delayMs != 0L) sb.append(String.format(" (%+.1fs)", delayMs / 1000.0))
         if (Prefs.vr) sb.append("   VR")
         statusTv.text = sb.toString()
+        live?.let { liveOsd(it) }
     }
 
     private fun applySubStyle() {
@@ -637,8 +658,8 @@ class PlayerActivity : Activity(), Player.Listener {
             .setExtensionRendererMode(Prefs.ffmpeg.coerceIn(0, 2))
             .setEnableDecoderFallback(true)
         val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(Http.client)
-            .setUserAgent("Kodi/21.0 (Linux; Android) ElenaKodi")
-            .setDefaultRequestProperties(headerMap(paths[startIndex]))
+        httpFactory = http
+        setHttpHeaders(paths[startIndex])
         val msf = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
             androidx.media3.datasource.DefaultDataSource.Factory(this, http)
         )
@@ -666,6 +687,13 @@ class PlayerActivity : Activity(), Player.Listener {
         startWith(p, startIndex)
     }
 
+    private fun setHttpHeaders(path: String) {
+        val h = headerMap(path)
+        val ua = h.keys.firstOrNull { it.equals("User-Agent", true) }
+        httpFactory?.setUserAgent(if (ua != null) h[ua] else "Kodi/21.0 (Linux; Android) ElenaKodi")
+        httpFactory?.setDefaultRequestProperties(h.filterKeys { it != ua })
+    }
+
     private fun startWith(p: Player, startIndex: Int) {
         player = p
 
@@ -677,15 +705,16 @@ class PlayerActivity : Activity(), Player.Listener {
         }
 
         val first = paths[startIndex]
-        val h = History.get(first)
+        val tvCh = TvSession.find(first)
+        val h = if (tvCh != null) null else History.get(first)
         val extraSubs = intent.getStringArrayListExtra("subs") ?: arrayListOf()
-        val forced = intent.getLongExtra("pos", -1L)
+        val forced = if (tvCh != null) -1L else intent.getLongExtra("pos", -1L)
         val resumeAt = if (Prefs.resume && h != null && h.pos > 10_000 && (h.dur <= 0 || h.pos < h.dur - 20_000)) h.pos else 0L
 
         fun begin(startPos: Long) {
             onNewItem(first)
-            p.setMediaItems(paths.map { MediaItem.fromUri(toUri(it)) }, startIndex, startPos)
-            p.setPlaybackSpeed(Cfg.speeds[Prefs.speed.coerceIn(0, Cfg.speeds.size - 1)])
+            p.setMediaItems(paths.map { MediaItem.fromUri(toUri(it)) }, startIndex, if (tvCh != null) C.TIME_UNSET else startPos)
+            p.setPlaybackSpeed(if (tvCh != null) 1f else Cfg.speeds[Prefs.speed.coerceIn(0, Cfg.speeds.size - 1)])
             p.prepare()
             p.playWhenReady = true
             ui.post(tick)
@@ -902,6 +931,9 @@ class PlayerActivity : Activity(), Player.Listener {
     private fun curPath(): String? = paths.getOrNull(player?.currentMediaItemIndex ?: 0)
 
     private fun onNewItem(path: String) {
+        live = TvSession.find(path)
+        chBtn.visibility = if (live != null) View.VISIBLE else View.GONE
+        for (b in seekBtns) b.visibility = if (live != null) View.GONE else View.VISIBLE
         subMode = 0
         extIndex = -1
         cues = emptyList()
@@ -938,6 +970,7 @@ class PlayerActivity : Activity(), Player.Listener {
     }
 
     private fun saveHistory() {
+        if (live != null) return
         val p = player ?: return
         if (p.playbackState == Player.STATE_IDLE) return
         val path = curPath() ?: return
@@ -958,6 +991,10 @@ class PlayerActivity : Activity(), Player.Listener {
     // ------------------------------------------------------------ Player.Listener
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_ENDED && live != null) {
+            liveProblem("The channel stopped sending.", "")
+            return
+        }
         if (playbackState == Player.STATE_ENDED) {
             val p = player
             if (p == null || !p.hasNextMediaItem()) {
@@ -1081,6 +1118,7 @@ class PlayerActivity : Activity(), Player.Listener {
             openAlt(mpv = false)
             return
         }
+        if (live != null && !useVlc && liveError(error)) return
         val url = paths.getOrNull(player?.currentMediaItemIndex ?: 0)?.substringBefore('|') ?: ""
         val host = try { Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
         val causes = StringBuilder()
@@ -1932,6 +1970,7 @@ class PlayerActivity : Activity(), Player.Listener {
     // ------------------------------------------------------------ kawalan
 
     private fun seekBy(d: Long) {
+        if (live != null) return
         val p = player ?: return
         var t = p.currentPosition + d
         val dur = p.duration
@@ -1942,8 +1981,142 @@ class PlayerActivity : Activity(), Player.Listener {
 
     private fun delayText(): String = String.format("Subtitle delay: %+.1f s", delayMs / 1000.0)
 
+    // ------------------------------------------------------------ live TV
+
+    /** Up / Down (or CH+ / CH-, L1 / R1) = channel, Left = channel list, Right = this channel's guide. */
+    private fun liveKey(a: Act, rep: Int): Boolean {
+        val run: (() -> Unit)? = when (a) {
+            Act.SEEK_FWD_BIG, Act.NEXT -> ({ zap(1) })
+            Act.SEEK_BACK_BIG, Act.PREV -> ({ zap(-1) })
+            Act.SEEK_BACK -> ({ showChannelList() })
+            Act.SEEK_FWD -> ({ showLiveGuide() })
+            Act.SPEED -> ({ })
+            else -> null
+        }
+        if (run == null) return false
+        if (rep == 0) run()
+        return true
+    }
+
+    private fun zap(d: Int) {
+        val l = TvSession.list
+        val i = l.indexOf(live)
+        if (i < 0 || l.size < 2) return
+        tune(l[Math.floorMod(i + d, l.size)])
+    }
+
+    private fun tune(ch: TvChannel, again: Boolean = false) {
+        val p = player ?: return
+        if (ch === live && !again) {
+            showOsd(true)
+            return
+        }
+        if (!again) liveTried.clear()
+        val path = ch.stream.path
+        if (p is AltEngine) {
+            // VLC / mpv take their headers when they start: open the channel in a fresh player
+            if (switchingEngine || isFinishing) return
+            switchingEngine = true
+            val i = Intent(this, PlayerActivity::class.java)
+            i.putStringArrayListExtra("paths", arrayListOf(path))
+            i.putExtra("title", ch.name)
+            startActivity(i)
+            finish()
+            return
+        }
+        paths = listOf(path)
+        intent.putStringArrayListExtra("paths", arrayListOf(path))
+        intent.putExtra("index", 0)
+        intent.putExtra("title", ch.name)
+        setHttpHeaders(path)
+        onNewItem(path)
+        p.setMediaItem(MediaItem.fromUri(toUri(path)))
+        p.prepare()
+        p.playWhenReady = true
+        showOsd(true)
+    }
+
+    private fun showChannelList() {
+        val all = TvSession.list
+        val at = all.indexOf(live)
+        if (at < 0) return
+        // a very long playlist: only the part around this channel
+        val from = (at - 60).coerceAtLeast(0)
+        val l = all.subList(from, (at + 100).coerceAtMost(all.size))
+        overlay.showChoice("Channels", l.map { c ->
+            val n = TvRepo.nowNext(c).first
+            c.name + (if (n != null) "  ·  ${n.title}" else "")
+        }, at - from) { i -> tune(l[i]) }
+    }
+
+    private fun showLiveGuide() {
+        val c = live ?: return
+        val now = System.currentTimeMillis()
+        val l = TvRepo.progs(c).filter { it.stop > now }.take(40)
+        if (l.isEmpty()) {
+            toast("No guide for ${c.name}")
+            return
+        }
+        overlay.showChoice(c.name, l.map { LiveTv.line(it) }, 0) { i ->
+            overlay.showMessage(l[i].title, LiveTv.line(l[i]) + "\n\n" + l[i].desc)
+        }
+    }
+
+    /** The OSD of a channel: the programme takes the place of the video position. */
+    private fun liveOsd(c: TvChannel) {
+        val now = System.currentTimeMillis()
+        val (n, x) = TvRepo.nowNext(c, now)
+        titleTv.text = c.name + (if (n != null) "  ·  ${n.title}" else "")
+        val l = TvSession.list
+        endsTv.text = "${l.indexOf(c) + 1} / ${l.size}"
+        curTv.text = if (n != null) tvClock(n.start) else "LIVE"
+        durTv.text = if (n != null) tvClock(n.stop) else ""
+        seek.progress = if (n != null) (now - n.start).toFloat() / (n.stop - n.start) else 1f
+        statusTv.text = (if (x != null) "Next ${LiveTv.line(x)}   ·   " else "") + "▲▼ channel   ◀ list   ▶ guide"
+    }
+
+    /** True when the error was dealt with here. */
+    private fun liveError(error: PlaybackException): Boolean {
+        val c = live ?: return false
+        val p = player ?: return false
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            p.seekToDefaultPosition()
+            p.prepare()
+            return true
+        }
+        liveTried.add(c.stream.path)
+        val next = c.streams.indexOfFirst { it.path !in liveTried }
+        if (next >= 0) {
+            c.pick = next
+            tune(c, again = true)
+            return true
+        }
+        // wrong format / decoder: let the other engines try. Everything about the connection ends here.
+        if (error.errorCode !in 2000..2999) return false
+        ErrLog.append(this, "[tv] ${c.name}: ${error.errorCodeName}")
+        liveProblem("The channel did not answer. It may be off now, or closed outside its own app. If the VPN is on, turn it off and retry.", error.errorCodeName)
+        return true
+    }
+
+    private fun liveProblem(why: String, code: String) {
+        val c = live ?: return
+        overlay.showChoice("${c.name} is not available", listOf("Next channel", "Try again", "Channel list", "Details", "Close"), 0) { i ->
+            when (i) {
+                0 -> zap(1)
+                1 -> {
+                    liveTried.clear()
+                    tune(c, again = true)
+                }
+                2 -> showChannelList()
+                3 -> overlay.showMessage(c.name, why + (if (code.isNotEmpty()) "\n\n$code" else ""))
+                else -> finish()
+            }
+        }
+    }
+
     private fun handleAct(a: Act, rep: Int) {
         val p = player ?: return
+        if (live != null && liveKey(a, rep)) return
         val mult = (1 + rep / 3).coerceAtMost(8)
         when (a) {
             Act.PLAY_PAUSE -> if (rep == 0) {

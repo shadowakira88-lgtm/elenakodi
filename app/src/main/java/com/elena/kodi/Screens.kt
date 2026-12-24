@@ -345,7 +345,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
                 sub("Movies") { act.push(folderMenuScreen(act, "movies", "Movies")) }
                 sub("TV series") { act.push(folderMenuScreen(act, "tv", "TV series")) }
             }
-            1 -> sub("Channel") { act.push(liveTvScreen(act)) }
+            1 -> {
+                sub("Channel") { act.push(TvChannelsScreen(act)) }
+                sub("TV guide") { act.push(TvGuideScreen(act)) }
+                sub("Playlists & guide") { act.push(tvSourcesScreen(act)) }
+            }
             2 -> {
                 sub("Link") { act.push(savedScreen(act, "link", emptyList())) }
                 sub("Downloads") { act.push(downloadsScreen(act)) }
