@@ -101,6 +101,7 @@ object TorrentFile {
                     return@showChoice
                 }
                 val p = peers[i - 1]
+                val pickerBase = act.depth()
                 act.push(PeerDirs.picker(act, p, null, "Folder on ${p.name}") { picked ->
                     val dir = picked.removePrefix("peer:").split('|').getOrElse(1) { "" }
                     fun send(chosen: List<Int>) {
@@ -119,11 +120,14 @@ object TorrentFile {
                         }) {
                             for ((id, nm) in ids) RemoteJobs.add(p, id, nm, dir)
                             if (err != null) act.overlay.showMessage("Could not start it on ${p.name}", err ?: "")
-                            else act.overlay.showMessage(
+                            else {
+                                while (act.depth() > pickerBase && act.depth() > 1) act.pop()
+                                act.overlay.showMessage(
                                 "Download started on ${p.name}",
                                 "Progress is in Add-ons → Downloads here (📡) and in Shadow Explorer on ${p.name}." +
                                     (if (chosen.isEmpty()) "" else "\n${chosen.size} subtitle files will be saved next to the video.")
-                            )
+                                )
+                            }
                         }
                     }
                     val cand = if (vs.size == 1) matchSubs(vs[0]) else subs

@@ -719,6 +719,7 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
             )
         }
     }
+    var pickerBase = -1
     val goRemote = { p: Peer, dir: String ->
         val name = fileName.ifEmpty { display }
         val idx = if (s.has("fileIdx")) s.optInt("fileIdx", -1) else -1
@@ -739,6 +740,8 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
                 )
                 else {
                     RemoteJobs.add(p, jobId, display, dir)
+                    // back to the list of streams (not the folder picker that is still open under this message)
+                    if (pickerBase >= 0) while (act.depth() > pickerBase && act.depth() > 1) act.pop()
                     act.overlay.showMessage(
                         "Download started on ${p.name}",
                         "Progress is in Add-ons → Downloads here (📡) and in Shadow Explorer on ${p.name}." +
@@ -778,6 +781,7 @@ private fun downloadStream(act: MainActivity, s: JSONObject, display: String, fi
         if (i == 0) goLocal()
         else {
             val p = peers[i - 1]
+            pickerBase = act.depth()
             act.push(PeerDirs.picker(act, p, null, "Folder on ${p.name}") { picked ->
                 val path = picked.removePrefix("peer:").split('|').getOrElse(1) { "" }
                 goRemote(p, path)
