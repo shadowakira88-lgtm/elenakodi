@@ -1043,14 +1043,30 @@ class PlayerActivity : Activity(), Player.Listener {
      */
     private fun loadEmbeddedForVlc(path: String) {
         val cp = cleanUrl(path)
-        if (!useVlc || !cp.startsWith("/") || !cp.lowercase().endsWith(".mkv")) return
-        val f = File(cp)
-        if (!f.isFile) return
+        if (!useVlc) return
+        val low = cp.lowercase()
+        val isMkv = cp.startsWith("/") && low.endsWith(".mkv")
+        val isMp4 = cp.startsWith("/") && (low.endsWith(".mp4") || low.endsWith(".m4v") || low.endsWith(".mov"))
+        val peerUrl = !cp.startsWith("/") && cp.startsWith("http://127.0.0.1:") && cp.contains("/f/")
+        if (!isMkv && !isMp4 && !peerUrl) return
+        if (!peerUrl && !File(cp).isFile) return
         val my = ++embedJob
         toast("Reading embedded subtitles…")
         Thread {
             val list = try {
-                MkvSubs.cached(this, f) { my != embedJob || isFinishing }
+                val cancelled = { my != embedJob || isFinishing }
+                if (isMkv) MkvSubs.cached(this, File(cp), cancelled)
+                else if (isMp4) EmbeddedSubs.mp4(this, File(cp), cancelled)
+                else {
+                    // a video on a paired device: only mp4 / mkv have subtitles we can read
+                    val up = Uri.parse(cp)
+                    val pid = up.pathSegments.getOrNull(1) ?: ""
+                    val rp = up.getQueryParameter("path") ?: ""
+                    val rl = rp.lowercase()
+                    val peer = Peers.find(this, pid)
+                    if (peer == null || !(rl.endsWith(".mkv") || rl.endsWith(".mp4") || rl.endsWith(".m4v") || rl.endsWith(".mov"))) emptyList()
+                    else EmbeddedSubs.peer(this, peer, rp, cancelled)
+                }
             } catch (e: Throwable) {
                 emptyList()
             }

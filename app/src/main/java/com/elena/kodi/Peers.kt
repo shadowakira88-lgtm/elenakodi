@@ -125,6 +125,9 @@ object Peers {
 
     fun find(ctx: Context, id: String): Peer? = all(ctx).firstOrNull { it.id == id }
 
+    /** Text subtitles built into a video on that device (mp4 / mkv), as .srt texts. Needs a new Shadow Explorer there. */
+    fun subs(p: Peer, path: String): JSONObject = getJson(p, "subs", listOf("path" to path))
+
     /** This phone's own device id in Shadow Explorer (how other paired devices know this phone); "" if unknown. */
     fun selfId(ctx: Context): String {
         try {
@@ -204,7 +207,7 @@ object Peers {
         c.sslSocketFactory = factory(p)
         c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
         c.connectTimeout = timeout
-        c.readTimeout = if (ep == "get") 60000 else 15000
+        c.readTimeout = if (ep == "get") 60000 else if (ep == "subs") 180000 else 15000
         c.setRequestProperty("X-Token", p.token)
         if (range != null) c.setRequestProperty("Range", range)
         return c
