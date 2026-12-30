@@ -440,6 +440,12 @@ object Peers {
         return "http://127.0.0.1:${port()}/f/${Uri.encode(p.id)}/${Uri.encode(name)}?path=" + URLEncoder.encode(path, "UTF-8")
     }
 
+    /** Small preview picture of a file on a paired device (made by that device). */
+    fun thumbUrl(ctx: Context, p: Peer, path: String): String {
+        ctxRef = ctx.applicationContext
+        return "http://127.0.0.1:${port()}/t/${Uri.encode(p.id)}/thumb.jpg?path=" + URLEncoder.encode(path, "UTF-8")
+    }
+
     private fun serve(sock: Socket) {
         sock.use { so ->
             try {
@@ -461,7 +467,7 @@ object Peers {
                 var c: HttpsURLConnection? = null
                 for (attempt in 0..1) {
                     try {
-                        val cc = open(p, base(p, attempt == 1), "get", listOf("path" to path), 6000, range)
+                        val cc = open(p, base(p, attempt == 1), if (u.pathSegments.getOrNull(0) == "t") "thumb" else "get", listOf("path" to path), 6000, range)
                         cc.responseCode
                         c = cc
                         break
