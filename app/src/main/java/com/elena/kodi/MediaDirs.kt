@@ -19,6 +19,17 @@ object MediaDirs {
         put(kind, l)
     }
 
+    /** Move a folder up (-1) or down (+1) in the list. */
+    fun move(kind: String, path: String, delta: Int) {
+        val l = get(kind).toMutableList()
+        val i = l.indexOf(path)
+        val j = i + delta
+        if (i < 0 || j !in l.indices) return
+        l.removeAt(i)
+        l.add(j, path)
+        put(kind, l)
+    }
+
     fun remove(kind: String, path: String) {
         put(kind, get(kind).filter { it != path })
     }

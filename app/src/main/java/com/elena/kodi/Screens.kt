@@ -65,6 +65,8 @@ class Entry(
     val save: SItem? = null,
     /** Identifies the folder / video for its own poster and wallpaper (see ImgPins). */
     val pinKey: String? = null,
+    /** Tall poster picture beside the name instead of the wide one. */
+    val portrait: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -432,6 +434,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
 
 class EntryCell(c: Context) : LinearLayout(c) {
     private val iv = ImageView(c)
+    private val ivLp = LayoutParams(c.dp(118), c.dp(66))
     private val t1 = tv(c, "", 18f)
     private val t2 = tv(c, "", 13f, Col.DIM)
     private val right = tv(c, "", 15f, Col.ACCENT, true)
@@ -444,7 +447,6 @@ class EntryCell(c: Context) : LinearLayout(c) {
         iv.scaleType = ImageView.ScaleType.CENTER_CROP
         iv.setBackgroundColor(Color.parseColor("#22FFFFFF"))
         roundClip(iv, c.dp(4))
-        val ivLp = LayoutParams(c.dp(118), c.dp(66))
         ivLp.rightMargin = c.dp(12)
         addView(iv, ivLp)
         val col = LinearLayout(c)
@@ -483,6 +485,13 @@ class EntryCell(c: Context) : LinearLayout(c) {
             pb.progress = (e.progress * 1000).toInt()
         } else {
             pb.visibility = View.GONE
+        }
+        val wantW = context.dp(if (e.portrait) 50 else 118)
+        val wantH = context.dp(if (e.portrait) 75 else 66)
+        if (ivLp.width != wantW || ivLp.height != wantH) {
+            ivLp.width = wantW
+            ivLp.height = wantH
+            iv.layoutParams = ivLp
         }
         val th = e.pinKey?.let { k -> ImgPins.get(context, k).first } ?: e.thumb
         if (th != null && Prefs.thumbs) {
@@ -622,6 +631,12 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
         body.addView(list, LinearLayout.LayoutParams(0, MATCH, 1f))
         col.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+
+    /** Plain list pushed to the left edge (no poster panel): used by the Movies / TV series / Videos folder lists. */
+    fun compactLeft(): ListScreen {
+        col.setPadding(act.dp(24), act.dp(10), act.dp(60), act.dp(10))
+        return this
     }
 
     /** Fan-art background + poster/details panel + mini video preview (like a Kodi media view). */
@@ -904,7 +919,8 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
                                 }
                             ) + pinMenu(act, dkey, Meta.clean(label).first, kind == "tv") { self.reload() }
                         },
-                        pinKey = dkey
+                        pinKey = dkey,
+                        portrait = true
                     ) { PeerDirs.open(act, d, label, kind == "tv") }
                 )
                 peerIds.add(out.size - 1 to pid)
@@ -921,7 +937,8 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
                                 }
                             ) + pinMenu(act, d, Meta.clean(nm).first, kind == "tv") { self.reload() }
                         },
-                        pinKey = d
+                        pinKey = d,
+                        portrait = true
                     ) { act.push(mediaFolderScreen(act, kind, nm, d)) }
                 )
             }
@@ -934,20 +951,12 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
                 })
             }
         }
-        out.add(Entry("Browse…") {
-            if (!act.hasAccess()) {
-                act.requestAccess()
-            } else {
-                val t = when (kind) { "movies" -> "Browse for movies"; "videos" -> "Browse for videos"; else -> "Browse for TV shows" }
-                act.push(FolderPickerScreen(act, t, withPeers = true) { path -> MediaDirs.add(kind, path) })
-            }
-        })
         if (peerIds.isNotEmpty()) {
             Peers.checkOnline(act, peerIds.map { it.second }.distinct()) { _, _ -> act.ui.post { self.reload() } }
         }
         out
     }
-    self.enableDetail()
+    self.compactLeft()
     return self
 }
 
@@ -1288,13 +1297,20 @@ fun navRow(title: String, icon: String, desc: String, nav: () -> Unit) = PRow(ti
 fun folderManagerScreen(act: MainActivity, kind: String, title: String): ListScreen =
     ListScreen(act, title) {
         val out = ArrayList<Entry>()
-        for (d in MediaDirs.get(kind)) {
-            out.add(Entry(File(d).name.ifEmpty { d }, d) {
-                act.overlay.showChoice(File(d).name.ifEmpty { d }, listOf("Remove folder", "Cancel"), -1) { n ->
-                    if (n == 0) {
-                        MediaDirs.remove(kind, d)
-                        (act.current() as? ListScreen)?.reload()
-                    }
+        val dirs = MediaDirs.get(kind)
+        for ((i, d) in dirs.withIndex()) {
+            val nm = if (d.startsWith("peer:")) PeerDirs.label(d) + (Peers.all(act).firstOrNull { it.id == PeerDirs.peerId(d) }?.let { " · " + it.name } ?: "") else File(d).name.ifEmpty { d }
+            val sub = if (d.startsWith("peer:")) d.removePrefix("peer:").substringAfter('|') else d
+            out.add(Entry(nm, sub) {
+                val labels = ArrayList<String>()
+                val runs = ArrayList<() -> Unit>()
+                if (i > 0) { labels.add("Move up"); runs.add { MediaDirs.move(kind, d, -1) } }
+                if (i < dirs.size - 1) { labels.add("Move down"); runs.add { MediaDirs.move(kind, d, 1) } }
+                labels.add("Remove folder"); runs.add { MediaDirs.remove(kind, d) }
+                labels.add("Cancel"); runs.add { }
+                act.overlay.showChoice(nm, labels, -1) { n ->
+                    runs[n]()
+                    (act.current() as? ListScreen)?.reload()
                 }
             })
         }
