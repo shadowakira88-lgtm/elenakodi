@@ -344,6 +344,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             0 -> {
                 sub("Movies") { act.push(folderMenuScreen(act, "movies", "Movies")) }
                 sub("TV series") { act.push(folderMenuScreen(act, "tv", "TV series")) }
+                sub("Videos") { act.push(folderMenuScreen(act, "videos", "Videos")) }
             }
             1 -> {
                 sub("Channel") { act.push(TvChannelsScreen(act)) }
@@ -937,7 +938,7 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
             if (!act.hasAccess()) {
                 act.requestAccess()
             } else {
-                val t = if (kind == "movies") "Browse for movies" else "Browse for TV shows"
+                val t = when (kind) { "movies" -> "Browse for movies"; "videos" -> "Browse for videos"; else -> "Browse for TV shows" }
                 act.push(FolderPickerScreen(act, t, withPeers = true) { path -> MediaDirs.add(kind, path) })
             }
         })
@@ -953,9 +954,9 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
 /** Movies: flat list of all videos. TV shows: grouped by sub-folder (series). */
 fun mediaFolderScreen(act: MainActivity, kind: String, name: String, path: String): ListScreen {
     // a folder the user set up with "Set content" keeps that setting
-    if (path.startsWith("/")) LibScan.dirSetting(act, path)?.let { return LibFolderScreen(act, it.first == "tv", name, path) }
+    if (kind != "videos" && path.startsWith("/")) LibScan.dirSetting(act, path)?.let { return LibFolderScreen(act, it.first == "tv", name, path) }
     // Kodi-style library (titles, posters, episodes from the internet) unless online details are turned off
-    if (Prefs.metaOn && path.startsWith("/")) return LibFolderScreen(act, kind == "tv", name, path)
+    if (kind != "videos" && Prefs.metaOn && path.startsWith("/")) return LibFolderScreen(act, kind == "tv", name, path)
     if (kind != "tv") {
         return ListScreen(act, name) { videoEntries(act, MediaDirs.videos(path)) }.enableDetail()
             .also { it.saveHere = SItem(name, "dir", path) }
@@ -1308,6 +1309,7 @@ fun mediaPanel(act: MainActivity): PanelScreen {
     val rows = listOf(
         navRow("Movies folders", "media", "Folders shown in the Movies menu.", { act.push(folderManagerScreen(act, "movies", "Movies folders")) }),
         navRow("TV shows folders", "media", "Folders shown in the TV shows menu.", { act.push(folderManagerScreen(act, "tv", "TV shows folders")) }),
+        navRow("Videos folders", "media", "Folders shown in the Videos menu (plain videos, no online posters).", { act.push(folderManagerScreen(act, "videos", "Videos folders")) }),
         navRow("Recently played", "media", "Resume something you watched before.", { act.push(recentScreen(act)) }),
         PRow("Clear watch history", item = actionItem("Clear watch history") {
             History.clear()
