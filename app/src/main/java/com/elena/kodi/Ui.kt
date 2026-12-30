@@ -65,7 +65,7 @@ fun bgGradient(): GradientDrawable =
 fun focusBg(c: Context): Drawable {
     fun hl(): Drawable {
         val g = GradientDrawable()
-        g.setColor(Color.BLACK)
+        g.setColor(Color.parseColor("#55000000")) // see-through so a wallpaper behind the row stays visible
         g.cornerRadius = c.dp(4).toFloat()
         g.setStroke(c.dp(2), Col.BORDER)
         return g
