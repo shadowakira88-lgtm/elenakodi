@@ -636,6 +636,7 @@ open class ListScreen(act: MainActivity, private val title: String, var provider
     /** Plain list pushed to the left edge (no poster panel): used by the Movies / TV series / Videos folder lists. */
     fun compactLeft(): ListScreen {
         col.setPadding(act.dp(24), act.dp(10), act.dp(60), act.dp(10))
+        detailOn = true // keeps the wallpaper of the highlighted folder as the background; the left panel stays hidden
         return this
     }
 
