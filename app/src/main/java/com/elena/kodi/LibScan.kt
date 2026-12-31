@@ -330,6 +330,21 @@ object LibScan {
         save(ctx)
     }
 
+    /** A folder moved: carry its "Set content", matches, fixes and pins from the old root key to the new one. */
+    fun migratePrefix(ctx: android.content.Context, oldRoot: String, newRoot: String) {
+        load(ctx)
+        val o = oldRoot.trimEnd('/')
+        val n = newRoot.trimEnd('/')
+        fun map(k: String): String? = if (k == o || k.startsWith("$o/")) n + k.substring(o.length) else null
+        synchronized(this) {
+            for (k in dirs.keys.toList()) map(k)?.let { nk -> dirs.remove(k)?.let { v -> dirs[nk] = v } }
+            for (k in files.keys.toList()) map(k)?.let { nk -> files.remove(k)?.let { v -> files[nk] = v } }
+            for (k in fixes.keys.toList()) map(k)?.let { nk -> fixes.remove(k)?.let { v -> fixes[nk] = v } }
+            for (k in pins.toList()) map(k)?.let { nk -> pins.remove(k); pins.add(nk) }
+        }
+        save(ctx)
+    }
+
     fun forget(ctx: android.content.Context, dir: String) {
         load(ctx)
         val p = dir.trimEnd('/') + "/"

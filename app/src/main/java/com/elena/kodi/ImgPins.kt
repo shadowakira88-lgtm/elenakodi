@@ -38,18 +38,48 @@ object ImgPins {
         return files
     }
 
+    /** Rules "new root -> old root" written when a folder moved to another device, so its hand-picked pictures follow it. */
+    private fun aliasFile(ctx: Context) = File(dir(ctx), "aliases.txt")
+
+    @Synchronized fun alias(ctx: Context, newRoot: String, oldRoot: String) {
+        val f = aliasFile(ctx)
+        f.appendText(newRoot.trimEnd('/') + "\t" + oldRoot.trimEnd('/') + "\n")
+        stamp = -1L
+    }
+
+    /** This key and the keys it had before folder moves, newest first. */
+    @Synchronized private fun keyChain(ctx: Context, key: String): List<String> {
+        val out = arrayListOf(key)
+        val rules = try { aliasFile(ctx).readLines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } } } catch (e: Exception) { emptyList() }
+        if (rules.isEmpty()) return out
+        var cur = key
+        repeat(6) {
+            val r = rules.lastOrNull { cur == it.first || cur.startsWith(it.first + "/") } ?: return out
+            cur = r.second + cur.substring(r.first.length)
+            out.add(cur)
+        }
+        return out
+    }
+
     /** (poster, wallpaper) as "img:file:…", null where nothing was chosen. */
     fun get(ctx: Context, key: String): Pair<String?, String?> {
-        val h = hash(key)
         val fs = list(ctx)
-        val p = fs.firstOrNull { it.name.startsWith("${h}_p_") }
-        val f = fs.firstOrNull { it.name.startsWith("${h}_f_") }
+        var p: File? = null
+        var f: File? = null
+        for (k in keyChain(ctx, key)) {
+            val h = hash(k)
+            if (p == null) p = fs.firstOrNull { it.name.startsWith("${h}_p_") }
+            if (f == null) f = fs.firstOrNull { it.name.startsWith("${h}_f_") }
+            if (p != null && f != null) break
+        }
         return Pair(p?.let { "img:file:" + it.absolutePath }, f?.let { "img:file:" + it.absolutePath })
     }
 
     @Synchronized fun clear(ctx: Context, key: String, poster: Boolean) {
-        val pre = "${hash(key)}_${if (poster) "p" else "f"}_"
-        dir(ctx).listFiles()?.filter { it.name.startsWith(pre) }?.forEach { it.delete() }
+        for (k in keyChain(ctx, key)) {
+            val pre = "${hash(k)}_${if (poster) "p" else "f"}_"
+            dir(ctx).listFiles()?.filter { it.name.startsWith(pre) }?.forEach { it.delete() }
+        }
         stamp = -1L
     }
 

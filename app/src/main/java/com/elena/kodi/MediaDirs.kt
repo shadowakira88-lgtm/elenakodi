@@ -30,6 +30,16 @@ object MediaDirs {
         put(kind, l)
     }
 
+    /** Put [new] where [old] was (used when a folder moves to another device). */
+    fun replace(kind: String, old: String, new: String) {
+        val l = get(kind).toMutableList()
+        val i = l.indexOf(old)
+        if (new in l) l.remove(old)
+        else if (i >= 0) l[i] = new
+        else l.add(new)
+        put(kind, l)
+    }
+
     fun remove(kind: String, path: String) {
         put(kind, get(kind).filter { it != path })
     }

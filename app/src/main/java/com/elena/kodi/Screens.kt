@@ -917,7 +917,8 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
                                 "Open" to { PeerDirs.open(act, d, label, kind == "tv") },
                                 "Set content (information provider)" to {
                                     act.push(SetContentScreen(act, dkey, label, kind == "tv") { PeerDirs.open(act, d, label, kind == "tv") })
-                                }
+                                },
+                                "Move to another device…" to { moveFolderToDevice(act, kind, d, dkey) { self.reload() } }
                             ) + pinMenu(act, dkey, Meta.clean(label).first, kind == "tv") { self.reload() }
                         },
                         pinKey = dkey,
@@ -959,6 +960,31 @@ fun folderMenuScreen(act: MainActivity, kind: String, title: String): ListScreen
     }
     self.compactLeft()
     return self
+}
+
+/** The folder's videos now live on another paired device (e.g. the HDD moved): point the entry there and carry the settings over. */
+fun moveFolderToDevice(act: MainActivity, kind: String, oldD: String, oldKey: String, done: () -> Unit) {
+    val peers = Peers.all(act)
+    if (peers.isEmpty()) {
+        act.overlay.showMessage("Move folder", "No paired device found. Pair it in Shadow Explorer first.")
+        return
+    }
+    act.overlay.showChoice("Move to which device?", peers.map { it.name }, -1) { i ->
+        val p = peers[i]
+        val base = act.depth()
+        act.push(PeerDirs.picker(act, p, null, "Choose the folder on ${p.name}") { newD ->
+            while (act.depth() > base) act.pop()
+            val newKey = "peer:${p.id}|" + newD.removePrefix("peer:").split('|').getOrElse(1) { "" }
+            MediaDirs.replace(kind, oldD, newD)
+            LibScan.migratePrefix(act, oldKey, newKey)
+            ImgPins.alias(act, newKey, oldKey)
+            done()
+            act.overlay.showMessage(
+                "Folder moved",
+                "Now using ${p.name}. The posters, wallpapers and Set content you chose came along. Watch history for the old location is not carried over."
+            )
+        })
+    }
 }
 
 /** Movies: flat list of all videos. TV shows: grouped by sub-folder (series). */
